@@ -1,4 +1,4 @@
-import type { AvailableModelRecord, ModelCatalogEntry, ModelProviderRecord } from "@omp-studio/client-contract";
+import { roleThinkingControl, type AvailableModelRecord, type ModelCatalogEntry, type ModelProviderRecord } from "@omp-studio/client-contract";
 import { Icon, type IconName } from "../icons";
 import { ProviderIcon } from "./providerIcon/ProviderIcon";
 import { useI18n } from "../i18n";
@@ -103,7 +103,8 @@ export function ThinkingProbe({ config }: { config: AvailableModelRecord["thinki
 }
 
 function thinkingLevels(config: NonNullable<AvailableModelRecord["thinkingConfig"]>, zh: boolean): string {
-  return [...(config.requiresEffort ? [] : [zh ? "关闭" : "Off"]), ...config.efforts].join(" · ");
+  return roleThinkingControl({ reasoning: true, thinkingConfig: config }).ids
+    .map(level => level === "off" && zh ? "关闭" : level === "off" ? "Off" : level).join(" · ");
 }
 
 export function ModelPickCopy({ model, unavailableReason }: { model: ModelPickItem; unavailableReason?: string }) {

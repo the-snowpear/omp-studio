@@ -123,6 +123,7 @@ export class StudioSessionPortabilityService {
 		if (operation.kind === "session.move") return this.#move(operation.targetPath);
 		if (operation.kind === "session.handoff.local.prepare")
 			return new StudioHandoffService(this.session).prepareLocal(operation.customInstructions);
+		if (operation.kind === "session.handoff.local.save") return new StudioHandoffService(this.session).saveLocal();
 		if (operation.kind === "session.handoff.local.commit")
 			return new StudioHandoffService(this.session).commitLocal(operation.brief);
 		if (operation.kind === "session.portability.cancel") {

@@ -34,7 +34,9 @@ import { RollingText } from "../RollingText";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewProjects, findPreviewProject, findPreviewThread } from "../preview/fixtures";
 import { previewChatInspector } from "../preview/chatModePreview";
-import { PreviewContextPanel, PreviewContextTrigger, PreviewTokenTrigger } from "../preview/surfaces";
+import { PreviewTokenTrigger } from "../preview/surfaces";
+import { PREVIEW_CONTEXT_CARD, PREVIEW_SERVER_TOOLS } from "../preview/contextCardPreview";
+import { contextSourceLabel, contextUsageBreakdown, serverToolLabel } from "../contextViewer/contextViewMath";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
 import { useGitSummary } from "../git/useGitSummary";
@@ -80,8 +82,10 @@ function formatTelemetryExact(value: number): string {
 }
 
 function RealContextTrigger({ percent }: { percent: number | undefined }) {
+  const zh = useI18n().resolvedLanguage === "zh";
+  const tip = zh ? "上下文" : "Context";
   return <>
-    <span className="ctx-ring" style={{ ["--ctx-p" as string]: percent ?? 0 }} aria-hidden="true" data-tip={percent === undefined ? "Context" : `Context ${Math.round(percent)}%`} />
+    <span className="ctx-ring" style={{ ["--ctx-p" as string]: percent ?? 0 }} aria-hidden="true" data-tip={percent === undefined ? tip : `${tip} ${Math.round(percent)}%`} />
     <span className="t-item"><b><RollingText text={percent === undefined ? "—" : `${Math.round(percent)}%`} order={percent} /></b></span>
   </>;
 }
@@ -95,16 +99,16 @@ function ThemeGlyph({ theme }: { theme: string }) {
   return <Icon key={theme} name={theme === "dark" ? "moon" : "light"} {...(changed || turned.current ? { extra: "turn-in" } : {})} />;
 }
 
-function RealContextPanel({ telemetry, view }: { telemetry: Pick<SessionTelemetrySnapshot, "context" | "unavailableReason"> | null; view: ViewedSessionTelemetryState | undefined }) {
-  const { t: tr } = useI18n();
-  const contextParts: ReadonlyArray<{ key: keyof NonNullable<SessionTelemetrySnapshot["context"]>; label: string; color: string }> = [
-    { key: "systemPromptTokens", label: tr("shell.systemPrompt"), color: "#8a919c" },
-    { key: "systemContextTokens", label: tr("shell.systemContext"), color: "#64748b" },
-    { key: "systemToolsTokens", label: tr("shell.toolDefinitions"), color: "#d9930d" },
-    { key: "skillsTokens", label: "Skills", color: "#6e56cf" },
-    { key: "messagesTokens", label: tr("shell.chatMessages"), color: "#3b9bd4" },
-  ];
-  const context = telemetry?.context;
+function RealContextPanel({ telemetry, view, demo }: {
+  telemetry: Pick<SessionTelemetrySnapshot, "context" | "lastCompletedTurn" | "unavailableReason"> | null;
+  view: ViewedSessionTelemetryState;
+  demo: boolean;
+}) {
+  const { t: tr, resolvedLanguage } = useI18n();
+  const { preview, marks } = usePreviewMode();
+  const zh = resolvedLanguage === "zh";
+  const context = demo ? PREVIEW_CONTEXT_CARD : telemetry?.context;
+  const server = serverToolLabel(demo ? PREVIEW_SERVER_TOOLS : telemetry?.lastCompletedTurn?.server, zh);
   if (context === null || context === undefined) {
     const reason = telemetry?.unavailableReason === "probe_dynamic_context_disabled"
       ? tr("common.unavailable")
@@ -116,9 +120,29 @@ function RealContextPanel({ telemetry, view }: { telemetry: Pick<SessionTelemetr
   const ctxWindow = Math.max(1, context.contextWindow);
   const pct = Math.round(context.percent);
   const tone = pct > 80 ? "red" : pct > 60 ? "amber" : "green";
-  const restTokens = Math.max(0, context.contextWindow - context.usedTokens);
-  const hasRest = restTokens > 0;
-  return <><div className="tp-head"><Icon name="layers" extra="sm" />{tr("shell.contextComposition")}<span className="spacer" /><span className={`chip ${tone} xs`}>{pct}%</span></div><div className="tp-ctx" style={{ paddingTop: 12 }}><div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}><span>{tr("shell.used")}</span><b className="mono" style={{ fontSize: 13 }}>{formatTelemetryExact(context.usedTokens)} / {formatTelemetryExact(context.contextWindow)} ({context.percent.toFixed(1)}%)</b></div><div className="ctxbar">{contextParts.map((part) => <i key={part.key} style={{ width: `${Math.min(100, ((context[part.key] as number) / ctxWindow) * 100)}%`, background: part.color }} data-tip={part.label} />)}{hasRest ? <i className="cb-rest" data-tip={tr("shell.unused")} /> : null}</div><div className="ctx-legend">{contextParts.map((part) => <div key={part.key} className="cl-row"><span className="cl-dot" style={{ background: part.color }} /><span>{part.label}</span><span className="cl-v">{formatTelemetryTokens(context[part.key] as number)}</span></div>)}{hasRest ? <div className="cl-row"><span className="cl-dot" style={{ background: "var(--surface-3)" }} /><span>{tr("shell.unused")}</span><span className="cl-v">{formatTelemetryTokens(restTokens)}</span></div> : null}</div><div className="tiny muted" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>{context.anchored ? tr("shell.providerAnchor") : tr("shell.estimated")}</div></div></>;
+  const { rows, freeTokens } = contextUsageBreakdown(context, zh);
+  const source = contextSourceLabel(context, zh, view?.source);
+  return <>
+    <div className="tp-head"><Icon name="layers" extra="sm" />{tr("shell.contextComposition")}<span className="spacer" />
+      {preview && marks ? <span className="chip gray xs">{tr("common.demo")}</span> : null}
+      <span className={`chip ${tone} xs`}>{pct}%</span>
+    </div>
+    <div className="tp-ctx" style={{ paddingTop: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+        <span>{tr("shell.used")}</span><b className="mono" style={{ fontSize: 13 }}>{formatTelemetryExact(context.usedTokens)} / {formatTelemetryExact(context.contextWindow)} ({context.percent.toFixed(1)}%)</b>
+      </div>
+      <div className="ctxbar">
+        {rows.map(part => <i key={part.id} style={{ width: `${Math.min(100, part.tokens / ctxWindow * 100)}%`, background: part.color }} data-tip={part.label} />)}
+        {freeTokens > 0 ? <i className="cb-rest" data-tip={tr("shell.unused")} /> : null}
+      </div>
+      <div className="ctx-legend">
+        {rows.map(part => <div key={part.id} className="cl-row"><span className="cl-dot" style={{ background: part.color }} /><span>{part.label}</span><span className="cl-v">{formatTelemetryTokens(part.tokens)}</span></div>)}
+        {freeTokens > 0 ? <div className="cl-row"><span className="cl-dot" style={{ background: "var(--surface-3)" }} /><span>{tr("shell.unused")}</span><span className="cl-v">{formatTelemetryTokens(freeTokens)}</span></div> : null}
+      </div>
+      <div className="tiny muted" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>{source}</div>
+      {server ? <div className="tiny muted">{server}</div> : null}
+    </div>
+  </>;
 }
 
 export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpen, onToggleSide, onOpenChanges, onOpenGit, onOpenTerminal, viewedSessionId, telemetryRefreshToken }: {
@@ -257,8 +281,8 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   const readouts = useHeldThroughGap(readings);
   const compactPending = chrome.compactPending === true || liveSnapshot?.isCompacting === true;
   const contextPanel = <>
-    {preview && !chrome.pureChat ? <PreviewContextPanel /> : <RealContextPanel telemetry={contextTelemetry} view={viewedTelemetry} />}
-    <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer", window); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer>
+    <RealContextPanel telemetry={contextTelemetry} view={viewedTelemetry} demo={preview && !chrome.pureChat} />
+    {preview || viewedSessionId === undefined || viewedSessionId === liveSnapshot?.sessionId ? <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer", window); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer> : null}
   </>;
   const topbarRef = useCompactTopbar(conversationWorkspace?.titleRow);
   const windowed = useWindowTabs();
@@ -543,14 +567,14 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             id="context"
             openId={openMenu}
             onToggle={setOpenMenu}
-            tip="Context"
+            tip={zh ? "上下文" : "Context"}
             label={t("shell.contextCompositionDetails")}
             align="end"
             triggerClassName="t-group"
             popoverClassName="telemetry-pop ctx-pop"
             panel={contextPanel}
           >
-            {preview && !chrome.pureChat ? <PreviewContextTrigger /> : <RealContextTrigger percent={readouts.value?.percent} />}
+            <RealContextTrigger percent={preview && !chrome.pureChat ? PREVIEW_CONTEXT_CARD.percent : readouts.value?.percent} />
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
           <button

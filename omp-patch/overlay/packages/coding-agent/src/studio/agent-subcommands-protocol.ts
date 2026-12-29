@@ -5,6 +5,7 @@ import { runtimeText } from "./locale";
 export { AGENT_SUBCOMMAND_KINDS };
 
 export type AgentSubcommandsOperation =
+	| { kind: "agent.stop"; agentId: string; expectedGeneration: number }
 	| { kind: "agent.command.invoke"; agentId: string; expectedGeneration: number; command: string; args?: string }
 	| { kind: "agent.view.focus"; agentId: string | null };
 
@@ -57,6 +58,7 @@ export function validateAgentSubcommandsOperation(value: unknown): void {
 	if (!Number.isSafeInteger(row.expectedGeneration) || (row.expectedGeneration as number) < 1) {
 		throw new Error(runtimeText("代理运行代次无效", "Invalid agent generation"));
 	}
+	if (row.kind === "agent.stop") return;
 	if (typeof row.command !== "string" || !/^\/?[a-z][a-z0-9-]*$/u.test(row.command))
 		throw new Error(runtimeText("代理命令名称无效", "Invalid agent command name"));
 	if (

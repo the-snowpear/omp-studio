@@ -5,7 +5,9 @@ import { bindSlashTypedCommand, hasAvailableBuiltin, isDestructiveMemoryClear, i
 import { selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/commitIntent";
 import { waitReceipt } from "../hostError";
 import { readWorkbench } from "../workbenchRead";
-import { goalStatus, serviceSpeedStatus } from "./commandStatus";
+import { modelDoseStatus, setModelDoses } from "../models/modelDoses";
+import { confirmTextTools, invokeTextTools } from "./textTools";
+import { goalStatus, serviceSpeedStatus, textToolStatus } from "./commandStatus";
 
 type BoundSlashCommand = { readonly name: CommandName; readonly input: Record<string, unknown> };
 
@@ -66,9 +68,34 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     (execute.kind === "typed" && execute.name === "goal.drop");
   if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
   if (execute.kind === "native-ui") {
-    const forward = ["scheduled-prompts", "wrapped", "conversation-copy", "conversation-open", "annotations"].includes(execute.ui);
+    const forward = ["scheduled-prompts", "conversation-copy", "conversation-open", "annotations"].includes(execute.ui);
     context.onNativeUi(execute.ui, forward ? args.trim() : undefined);
     return true;
+  }
+  if (execute.kind === "invoke" && execute.commandId === "builtin.text-tools") {
+    const { client, zh } = context;
+    const action = execute.arguments.trim().toLowerCase() || "status";
+    try {
+      if (!context.preview) await context.prepareSession?.();
+      const demo = context.preview ? (await import("../preview/textToolsPreview")).previewTextTools : undefined;
+      let model = demo ? demo(client).model : await invokeTextTools(client, "status");
+      if (action !== "status") {
+        if (action === "on" && model.nativeOnly) { context.onBindError(textToolStatus(model, zh)); return false; }
+        if ((action === "on" || action === "reset") && !confirmTextTools(action, zh, model.key)) return false;
+        if (action === "on" || action === "off" || action === "reset") {
+          model = demo ? demo(client, { override: action === "reset" ? null : action === "on" }).model
+            : await invokeTextTools(client, { model: model.key, action });
+        } else {
+          context.onBindError(zh ? "用法：/text-tools [on|off|reset|status]" : "Usage: /text-tools [on|off|reset|status]");
+          return false;
+        }
+      }
+      context.onStatus(`${model.key} · ${textToolStatus(model, zh)}`);
+      return true;
+    } catch (error) {
+      context.onInvokeError(command, error);
+      return false;
+    }
   }
   if (command.side && execute.kind === "invoke") {
     if (!context.preview) await context.prepareSession?.();
@@ -89,6 +116,28 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
       return true;
     }
     return context.onPreview(command, args);
+  }
+  if (execute.kind === "dose") {
+    const { client, zh } = context;
+    try {
+      const sessionId = await context.prepareSession?.() ?? context.sessionId;
+      const { capabilities } = await client.query("capabilities.get", {});
+      const has = (kind: string) => capabilities.some(row => row.id === kind && row.grade !== "unavailable");
+      if (!sessionId || !has("models.doses.get") || (execute.recipe && !has("models.doses.set"))) {
+        context.onUnavailable(command);
+        return false;
+      }
+      const state = await client.query("models.doses.get", { sessionId });
+      const off = execute.recipe.toLowerCase() === "off";
+      const next = execute.recipe ? await setModelDoses(client, state, off ? null : execute.recipe) : state;
+      const presets = Object.keys(next.presets).join(", ");
+      const status = off ? (zh ? "剂量已关闭" : "Doses off") : modelDoseStatus(next, zh);
+      context.onStatus(!execute.recipe && presets ? `${status} · ${zh ? "预设" : "Presets"}: ${presets}` : status);
+      return true;
+    } catch (error) {
+      context.onInvokeError(command, error);
+      return false;
+    }
   }
   if (execute.kind === "sampling-status" ||
       (execute.kind === "typed" && (execute.name === "session.speed.get" || execute.name === "goal.show"))) {

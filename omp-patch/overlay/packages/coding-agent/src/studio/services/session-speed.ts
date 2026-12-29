@@ -1,10 +1,5 @@
 import { isAnthropicFastModeFallbackDisabled } from "@oh-my-pi/pi-ai/providers/anthropic-state";
-import {
-	realizesPriorityServiceTier,
-	serviceTierFamily,
-	serviceTierOffersByAccount,
-	shouldSendServiceTier,
-} from "@oh-my-pi/pi-ai/types";
+import { serviceTierFamily, serviceTierOffersByAccount, shouldSendServiceTier } from "@oh-my-pi/pi-ai/types";
 import type { AgentSession } from "../../session/agent-session";
 import type { SessionSpeedState, StudioSpeed } from "../session-options-protocol";
 
@@ -22,7 +17,7 @@ export function preferredSessionSpeed(session: AgentSession): "ultrafast" | "fas
 export function readSessionSpeed(session: AgentSession): SessionSpeedState {
 	const model = session.model;
 	const supported: StudioSpeed[] = ["normal"];
-	if (model && serviceTierFamily(model) && realizesPriorityServiceTier("priority", model)) supported.push("fast");
+	if (session.isFastModeSupported()) supported.push("fast");
 	if (model && serviceTierFamily(model) === "openai" && shouldSendServiceTier("ultrafast", model))
 		supported.push("ultrafast");
 	if (
@@ -42,16 +37,15 @@ export function readSessionSpeed(session: AgentSession): SessionSpeedState {
 	const offers = model
 		? serviceTierOffersByAccount(model, effectiveTier === "ultrafast" ? "ultrafast" : "priority")
 		: undefined;
-	const fastStatus =
-		!supported.includes("fast") && !supported.includes("ultrafast")
+	const fastStatus = active
+		? "active"
+		: !supported.includes("fast") && !supported.includes("ultrafast")
 			? "unsupported"
 			: !fast
 				? "off"
-				: active
-					? "active"
-					: model && isAnthropicFastModeFallbackDisabled(session.providerSessionState, model)
-						? "provider-fallback"
-						: "credential-unavailable";
+				: model && isAnthropicFastModeFallbackDisabled(session.providerSessionState, model)
+					? "provider-fallback"
+					: "credential-unavailable";
 	return {
 		model: model ? model.provider + "/" + model.id : null,
 		selected,

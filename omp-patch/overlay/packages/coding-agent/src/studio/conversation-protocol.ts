@@ -176,7 +176,14 @@ export type ConversationRuntimeEvent =
 	  }
 	| { kind: "conversation.turn.completed"; sessionId: string; turnId: string }
 	| { kind: "conversation.turn.aborted"; sessionId: string; turnId: string }
-	| { kind: "conversation.compaction.started"; sessionId: string; action: string }
+	| {
+			kind: "conversation.compaction.started";
+			sessionId: string;
+			/** Method for display, independent of the lifecycle source. */
+			action: string;
+			source?: "manual" | "auto";
+			background?: true;
+	  }
 	| {
 			kind: "conversation.compaction.completed";
 			sessionId: string;

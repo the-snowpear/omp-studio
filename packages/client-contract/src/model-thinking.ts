@@ -88,7 +88,12 @@ function thinkingEffortList(value: unknown): unknown[] {
 export interface RoleThinkingModel {
   readonly reasoning: boolean;
   readonly thinking?: ReadonlyArray<string>;
-  readonly thinkingConfig?: ModelThinkingConfig | null;
+  readonly thinkingConfig?: (ModelThinkingConfig & { readonly suppressWhenOff?: boolean }) | null;
+}
+
+/** Runtime-only suppression can still offer Off even if the wire format requires an effort. */
+function requiresThinking(model: RoleThinkingModel): boolean {
+  return model.thinkingConfig?.requiresEffort === true && !model.thinkingConfig.suppressWhenOff;
 }
 
 export interface RoleThinkingControl {
@@ -151,7 +156,7 @@ export function roleThinkingControl(model: RoleThinkingModel | undefined): RoleT
   if (!model.reasoning) return { ids: ["off"], disabled: true };
   const efforts = modelEfforts(model);
   if (efforts.length === 0) return { ids: STANDARD_LEVELS, disabled: false };
-  return { ids: model.thinkingConfig?.requiresEffort ? efforts : ["off", ...efforts], disabled: false };
+  return { ids: requiresThinking(model) ? efforts : ["off", ...efforts], disabled: false };
 }
 
 /**
@@ -175,7 +180,7 @@ export function clampRoleThinking(
     return fallback && efforts.includes(fallback) ? fallback : undefined;
   }
   const standard = efforts.filter(level => level !== "persistent");
-  if (current === "off") return model.thinkingConfig?.requiresEffort ? standard[0] : "off";
+  if (current === "off") return requiresThinking(model) ? efforts[0] : "off";
   if (efforts.length === 0) return current;
   if (!current) return undefined;
   if (efforts.includes(current as Exclude<RoleThinkingLevel, "off">)) return current;

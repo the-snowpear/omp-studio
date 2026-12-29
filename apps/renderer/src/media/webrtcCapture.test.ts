@@ -54,6 +54,32 @@ it("owns microphone tracks in the browser, tolerates brief ICE disconnects, and 
   expect(f.fault).toHaveBeenCalledWith("Live audio disconnected", "disconnected");
 });
 
+it("samples only this peer, respects playback and idle changes, and clears its meter on stop", async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  let output = .2;
+  const levels = vi.fn(), idle = vi.fn();
+  const capture = await openWebRtcCapture({ ...f.options, onLevels: levels, onIdle: idle });
+  Object.assign(f.peer(), { getStats: async () => [
+    { type: "media-source", kind: "audio", audioLevel: .1 },
+    { type: "inbound-rtp", kind: "audio", audioLevel: output },
+  ] });
+  capture.update!({ ...capture.state, idleStopMinutes: .01 });
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(levels).toHaveBeenLastCalledWith(.4, .8);
+  expect(idle).not.toHaveBeenCalled();
+  output = 0; capture.setMuted(true);
+  capture.update!({ ...capture.state, idleStopMinutes: 0 });
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(levels).toHaveBeenLastCalledWith(0, 0);
+  expect(idle).not.toHaveBeenCalled();
+  capture.update!({ ...capture.state, idleStopMinutes: .01 });
+  await vi.advanceTimersByTimeAsync(800);
+  expect(idle).toHaveBeenCalledWith(.01);
+  expect(f.track.stop).toHaveBeenCalledOnce();
+  expect(f.query.mock.calls.map(row => row[0])).toEqual(["live.webrtc.connect", "live.webrtc.release"]);
+});
+
 it("uses the selected microphone, output and processing settings on the calling device", async () => {
   const f = fixture();
   const setSinkId = vi.fn(async () => {});

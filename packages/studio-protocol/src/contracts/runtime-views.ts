@@ -93,7 +93,7 @@ export function workbenchViewVersion(kind: WorkbenchViewKind): number {
 export const WORKBENCH_VIEW_KINDS = [
   ...BTW_VIEW_KINDS,
   "runtime.settings.get", "settings.registry.read", "accounts.status", "accounts.status.details",
-  "session.speed.get", "session.warming.get", "models.presets.list", "search.credentials.list",
+  "session.speed.get", "session.warming.get", "session.modelRoles.get", "models.presets.list", "search.credentials.list",
   "worktrees.session.create.status",
   "skillshare.status", "skillshare.home", "skillshare.search", "skillshare.package",
   "skillshare.installed", "skillshare.tokens", "skillshare.action",
@@ -114,21 +114,6 @@ export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {
   return (WORKBENCH_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
-/** Upstream artwork is rendered from the shareable report inside the Runtime. */
-export interface WrappedCardView {
-  readonly id: string;
-  readonly category: "intro" | "time" | "voice" | "models" | "agent" | "projects" | "outro";
-  readonly title: string;
-  readonly description: string;
-  readonly svg: string;
-}
-export type WrappedDeck =
-  | { readonly year: number; readonly available: false; readonly minimumPrompts: number; readonly minimumDays: number }
-  | { readonly year: number; readonly available: true; readonly deckId: string; readonly durationMs: number; readonly cards: readonly WrappedCardView[] };
-
-/** Offsets refer to the original GIF bytes. Each fragment is encoded independently. */
-export type WrappedGifPart = { readonly pending: true } | { readonly pending: false; readonly data: string; readonly next?: number };
-
 /** One ordered Base64 fragment. Offsets count encoded characters. */
 export interface ComposerImageStage {
   kind: "composer.image.stage";
@@ -143,8 +128,6 @@ export interface ComposerImageStage {
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
   | ComposerImageStage
-  | { kind: "stats.wrapped.read"; sessionId: string; year?: string }
-  | { kind: "stats.wrapped.gif"; sessionId: string; deckId: string; ids: readonly string[]; offset: number }
   | { kind: "runtime.views.workbenchRead"; sessionId: string; read: WorkbenchView }
  | Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
  | ArchiveQueryOperation
@@ -183,8 +166,6 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "composer.attachment.read": { data: string; mimeType: string; next?: number };
   "composer.attachment.import": { uri: string; path: string; pending?: boolean };
   "composer.image.stage": { staged: boolean };
-  "stats.wrapped.read": WrappedDeck;
-  "stats.wrapped.gif": WrappedGifPart;
   "composer.mentions.read": ComposerMentionResult;
   "runtime.close.confirm": { allowed: boolean };
   "interaction.search.read": InteractionSearchPage;
@@ -210,7 +191,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "live.webrtc.mute": LiveAudioState;
   "live.webrtc.release": LiveAudioState;
 }
-export const RUNTIME_VIEW_KINDS = ["runtime.views.workbenchRead", "stats.wrapped.read", "stats.wrapped.gif", "session.tree.graph", "session.tree.compare", "tan.list", "tan.get", "loop.draftHold", "diagnostics.request.read", "browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.attachment.read", "composer.image.stage", "composer.mentions.read", "runtime.close.confirm", "interaction.search.read", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
+export const RUNTIME_VIEW_KINDS = ["runtime.views.workbenchRead", "session.tree.graph", "session.tree.compare", "tan.list", "tan.get", "loop.draftHold", "diagnostics.request.read", "browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.attachment.read", "composer.image.stage", "composer.mentions.read", "runtime.close.confirm", "interaction.search.read", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
   return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }

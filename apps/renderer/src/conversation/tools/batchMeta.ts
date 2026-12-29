@@ -135,6 +135,12 @@ export function stripMarkdownForSummary(text: string): string {
     .trim();
 }
 
+export function thinkingPreview(text: string, titles?: boolean): string {
+  if (!titles) return stripMarkdownForSummary(text);
+  const lines = text.trimEnd();
+  return lines.slice(lines.lastIndexOf("\n") + 1).trim();
+}
+
 // A completed sibling can occur in many summaries while the last tool streams.
 const bashClipping = new WeakMap<ToolView, boolean>();
 function bashClipped(tool: ToolView, output: string | undefined): boolean {
@@ -239,7 +245,9 @@ export function batchSummary(thinking: readonly ThinkView[], tools: readonly Too
     parts.push(zh ? `思考了 ${thinkDur}` : `Thought for ${thinkDur}`);
   }
   if (parts.length === 0 && thinking.length > 0) {
-    const preview = stripMarkdownForSummary(thinking[0]?.text ?? "");
+    const latest = thinking[thinking.length - 1]!;
+    const block = latest.titles ? latest : thinking[0]!;
+    const preview = thinkingPreview(block.text, block.titles);
     parts.push(
       preview
         ? (zh ? `思考 · ${preview.slice(0, 36)}${preview.length > 36 ? "…" : ""}` : `Thinking · ${preview.slice(0, 36)}${preview.length > 36 ? "…" : ""}`)

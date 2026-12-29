@@ -6,6 +6,7 @@ export type MediaRequest =
   | { type: "speech"; model?: string; text: string; voice?: string; format: "mp3" | "wav" | "pcm" | "opus" | "aac" | "flac"; speed?: number; sampleRate?: number; bitRate?: number; instructions?: string };
 export interface MediaModelChoice {
   selector: string; name: string; kind: MediaKind; api: string; local: boolean; parameters: string[];
+  maxInputImages?: number;
   formats?: string[]; voices?: Array<{ id: string; label: string }>;
   /** The transport honors compat.extraBody from the model configuration. */
   extraBodySupported?: boolean;

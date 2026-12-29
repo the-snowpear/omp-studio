@@ -1,3 +1,4 @@
+import { runtimeText } from "./locale";
 import { isSessionOptionsKind } from "./generated/contracts/session-options";
 export * from "./generated/contracts/session-options";
 
@@ -15,6 +16,10 @@ function choice(value: unknown, values: readonly string[]): void {
 function bool(value: unknown): void {
 	if (typeof value !== "boolean") throw new Error("Invalid session options boolean");
 }
+function roleId(value: unknown): void {
+	text(value, 128);
+	if (!/^[a-zA-Z][\w-]*$/u.test(value)) throw new Error(runtimeText("角色 ID 无效", "Invalid role ID"));
+}
 const speeds = ["normal", "fast", "ultrafast", "slow"];
 export function validateSessionOptionsOperation(value: unknown): void {
 	if (value && typeof value === "object" && "kind" in value && String(value.kind).startsWith("session.budget."))
@@ -24,6 +29,18 @@ export function validateSessionOptionsOperation(value: unknown): void {
 	if (!isSessionOptionsKind(input.kind)) throw new Error("Unknown session options operation");
 	text(input.sessionId, 512);
 	if (!input.sessionId) throw new Error("Session identity required");
+	if (input.kind === "session.modelRoleStorage.set") choice(input.storage, ["global", "project", "session"]);
+	if (input.kind === "session.modelRoles.restore") roleId(input.roleId);
+	if (input.kind === "session.modelRoles.set") {
+		const edits = Object.entries(record(input.roles));
+		if (!edits.length || edits.length > 256) throw new Error(runtimeText("角色数量无效", "Invalid role count"));
+		for (const [role, selector] of edits) {
+			roleId(role);
+			if (selector === null) continue;
+			text(selector);
+			if (!selector.trim()) throw new Error(runtimeText("请选择模型或清除角色", "Select a model or clear the role"));
+		}
+	}
 	if (input.kind === "session.speed.set") {
 		text(input.expectedModel);
 		if (!input.expectedModel) throw new Error("Model identity required");

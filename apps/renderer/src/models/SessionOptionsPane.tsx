@@ -1,4 +1,5 @@
 import { readWorkbench } from "../workbenchRead";
+import { speedChoices } from "../composer/commandStatus";
 import { SessionBudgetPane } from "./SessionBudgetPane";
 import { AppSelect } from "../AppSelect";
 import {
@@ -40,7 +41,7 @@ export function SessionOptionsPane({
   capabilities,
 }: SessionOptionsProps) {
   const { preview, marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const zhRef = useRef(zh);
   zhRef.current = zh;
@@ -57,6 +58,7 @@ export function SessionOptionsPane({
           ? "执行与空闲期间"
           : "During runs and idle";
   const [speed, setSpeed] = useState<SessionSpeedState>();
+  const choices = speedChoices(speed);
   const [warming, setWarming] = useState<SessionWarmingState>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -264,7 +266,7 @@ export function SessionOptionsPane({
               aria-label={zh ? "处理速度" : "Serving speed"}
               value={speed?.selected ?? "normal"}
               disabled={
-                !enabled || !speed || busy || !supports("session.speed.set")
+                !enabled || choices.disabled || busy || !supports("session.speed.set")
               }
               onChange={(event) => {
                 const value = event.target.value as StudioSpeed;
@@ -283,7 +285,7 @@ export function SessionOptionsPane({
                   });
               }}
             >
-              {(speed?.supported ?? ["normal"]).map((value) => (
+              {choices.options.map((value) => (
                 <option key={value} value={value}>
                   {
                     {
@@ -299,8 +301,10 @@ export function SessionOptionsPane({
           </label>
         </div>
         <p className="muted">
-          {zh
-            ? "Fast / Ultrafast 可能增加费用。Slow 使用较低优先级，响应时间可能延长。"
+          {speed?.model === null ? t("composer.noModelSelected")
+            : choices.managed ? t("composer.fastManaged")
+            : speed?.fastStatus === "unsupported" ? t("composer.fastUnsupported")
+            : zh ? "Fast / Ultrafast 可能增加费用。Slow 使用较低优先级，响应时间可能延长。"
             : "Fast / Ultrafast may cost more. Slow uses lower priority and may take longer."}
         </p>
         {speed?.slowScope === "global" ? (

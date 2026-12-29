@@ -90,6 +90,7 @@ import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
 import type { ClientInteraction, TurnPreferences, CommandName, CommandState, CommandInput, CommandResultMap, InteractionResponseValue, OutboxEntry, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID, isSystemFilePath } from "@omp-studio/client-contract";
+import { RunningSendPicker, useRunningSend } from "../composer/RunningSend";
 import { sameDraft, useOutbox, type Delivery, type OutboxPrompt } from "../composer/outbox";
 import { SubmissionContext } from "../composer/SubmissionProgress";
 import { useTurnSettings } from "../composer/turnSettings";
@@ -111,7 +112,7 @@ import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer"
 import { ChatSystemPromptControl } from "../composer/ChatSystemPromptControl";
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
-import { composerSlashCatalog, composerSlashExecute, isChatSlashCommand, isSessionModeCommand, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { composerSlashCatalog, composerSlashExecute, isChatSlashCommand, isSessionModeCommand, planComposerSend, visibleManifestCommands, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { inputMode } from "../composer/inputMode";
 import { DialogFiles } from "../composer/DialogFiles";
 import { executeSlashCommand } from "../composer/executeSlash";
@@ -264,7 +265,8 @@ function OperatorCommandForm({ manifest, busy, enabled, onInvoke }: { manifest: 
   const [selected, setSelected] = useOwnerState(scope, "");
   const [args, setArgs] = useOwnerState(scope, "{}");
   const [invalidJson, setInvalidJson] = useOwnerState(scope, false);
-  const command = manifest.commands.find((entry) => entry.id === selected);
+  const commands = visibleManifestCommands(manifest).filter(entry => entry.presentation === "generic-form" && entry.availability === "available");
+  const command = commands.find((entry) => entry.id === selected);
   return (
     <section>
       <h3 className="dock-group-label">{t("shell.operatorCommandForm")}</h3>
@@ -272,7 +274,7 @@ function OperatorCommandForm({ manifest, busy, enabled, onInvoke }: { manifest: 
       <div className="dock-form-row">
         <AppSelect className="select" value={selected} onChange={(event) => setSelected(event.target.value)}>
           <option value="">{t("shell.operatorCommandSelect")}</option>
-          {manifest.commands.filter((entry) => entry.presentation === "generic-form" && entry.availability === "available").map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          {commands.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </AppSelect>
         <input className="input" value={args} onChange={event => {
           setArgs(event.target.value);
@@ -1568,19 +1570,17 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const canPrepareModel = canPrepareSession && workspaceId !== undefined;
   const unboundDraft = !preview && selectedSessionId === undefined && Boolean(draftPresetEditable || sessionCreating);
   const draftCanStart = unboundDraft ? !pureChat : undefined;
-  const wrappedAvailable = can("stats.wrapped.read");
   const slashCatalog = useMemo(() => {
     const catalog = composerSlashCatalog(preview ? undefined : commandManifest, resolvedLanguage === "zh", draftCanStart, runtime195.runtime195);
     return catalog.filter(command => {
       if (pureChat && !isChatSlashCommand(command)) return false;
-      if (command.ui === "wrapped") return preview || wrappedAvailable;
       if (command.ui === "session-move") return runtime195.has("session.move");
       if (command.ui === "perf-diagnostics") return runtime195.has("diagnostics.perf.read");
       if (command.ui === "request-debug") return runtime195.has("diagnostics.request.read");
       if (command.typed?.name === "secrets.session.remove") return runtime195.has("secrets.session.remove");
       return true;
     });
-  }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat, runtime195, wrappedAvailable]);
+  }, [commandManifest, preview, resolvedLanguage, draftCanStart, pureChat, runtime195]);
   const promptChannelReady = hostWritable && !targetOffline && !worktreeGated && !needsAgentWorkspace && !busy;
   const promptEnabled = textReady && (!pendingInteraction || composerRunning);
   const slashExecuteReady = composerSlashExecute(draft, slashCatalog, zh, draftCanStart) !== undefined;
@@ -1910,6 +1910,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     const expected = selectedTargetRef.current;
     signal.throwIfAborted();
     let readySessionId: SessionId | undefined;
+    let worktreeWorkspaceId: string | undefined;
     if (expected.selectedSessionId === undefined) {
       if (beforeSend && draftPreset?.worktree?.mode === "create" && !sessionCreating) {
         const allowed = await sessionWait(() => inputConfirmation.request("worktree", "confirm"));
@@ -1922,7 +1923,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       if (!snapshot || draftPresetEditable) ensureNewSession?.(draftPreset);
       const ready = await sessionWait(() => waitForNewSession?.());
       signal.throwIfAborted();
-      if (ready && !ready.ok) throw new Error(ready.error);
+      if (ready && !ready.ok) {
+        if (ready.cancelled) throw new DOMException(ready.error, "AbortError");
+        throw new Error(ready.error);
+      }
+      worktreeWorkspaceId = ready?.worktreeWorkspaceId;
       readySessionId = ready?.sessionId;
     } else if (retryDraftPreset) {
       await sessionWait(() => retryDraftPreset(expected.selectedSessionId as SessionId));
@@ -1935,7 +1940,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       ...(expected.selectedThreadId ? { selectedThreadId: expected.selectedThreadId } : {}),
     }));
     signal.throwIfAborted();
-    if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId: readySessionId })) throw new Error(zhRef.current ? "输入准备期间已切换会话" : "The session changed while preparing input");
+    if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId: readySessionId })
+      || (worktreeWorkspaceId && client.getState && client.getState().connection.selected?.workspaceId !== worktreeWorkspaceId)) {
+      throw new DOMException(zhRef.current ? "输入准备期间已切换会话" : "The session changed while preparing input", "AbortError");
+    }
     const id = expected.selectedSessionId ?? readySessionId ?? client.getState?.()?.entities.snapshot?.sessionId;
     if (!id) throw new Error(zhRef.current ? "没有可用于输入的会话" : "No session is ready for input");
     return id;
@@ -2034,7 +2042,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (clear && sessionId && runtimeConnected && executionMatches && !outbox.canCancel)
       armComposerLaunch(composerBoxRef.current);
     clear?.();
-    if (clear) turn.setIntent(undefined);
+    if (clear && !input.steer) turn.setIntent(undefined);
     setComposerSubmitted(true);
     setSurfaceWelcome(false);
     const pending: PendingUser = {
@@ -2054,6 +2062,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
 
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: {
     readonly asFollowUp?: boolean;
+    readonly steer?: boolean;
     readonly clearComposer?: boolean;
     readonly literal?: boolean;
   }): Promise<boolean> => {
@@ -2119,7 +2128,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return false;
     }
     const recovery = options?.literal ? { ...payload, doc: { ...payload.doc, literal: true as const } } : payload;
-    const previous = deliveries.find(item => item.returned && item.entry.phase === "failed");
+    const steer = options?.steer === true;
+    const previous = deliveries.find(item => item.returned && item.entry.phase === "failed" && !!item.input?.steer === steer);
     if (previous?.snapshot && previous.input && sameDraft(previous.snapshot, recovery)) {
       if (previous.transfer !== "local" && !outbox.canReconcile) {
         setComposerError(zh ? "旧版 Host 无法核对原消息，请先处理待发记录。" : "This Host cannot verify the original message. Resolve it before retrying.");
@@ -2128,11 +2138,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       retryDelivery(previous);
       return true;
     }
-    const id = "prompt-" + createDraftId();
+    const id = (steer ? "steer-" : "prompt-") + createDraftId();
     const sessionId = (selectedSessionId ?? composerOwner) as SessionId | undefined;
-    const preferences = { ...turn.freeze(intent), ...(setGoal && { setGoal: true as const }) };
+    const preferences = steer ? {} : { ...turn.freeze(intent), ...(setGoal && { setGoal: true as const }) };
     const input = {
       id, workspaceId: welcomeWorkspaceId as WorkspaceId, prompt, preferences, ...(worktree && { worktree }),
+      ...(steer && { steer: true as const }),
       ...(options?.literal && { literal: true as const }),
       ...(sessionId ? { sessionId, ...(selectedThreadId && { threadId: selectedThreadId as ThreadId }) }
         : { draftId: outboxDraftId, create: draftSessionInput(draftPreset, mdi?.document.ref) }),
@@ -2144,10 +2155,14 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const [btwAnchors, setBtwAnchors] = useOwnerState<BtwAnchor[]>(scope, []);
   const mode = draft.doc.literal ? undefined : inputMode(draft.text, sessionKind);
   const btwMode = mode?.kind === "btw";
-  const asideEnabled = composerRunning && !pendingInteraction && !pureChat &&
-    (preview ? previewQueueActive : snapshot?.sessionCapabilities?.steeringTarget === "aside" && can("btw.aside"));
-  const asideEligible = (payload: ComposerSnapshot) => asideEnabled && !payload.doc.literal &&
-    payload.doc.nodes.every(node => node.type === "text" || (node.chip.kind === "image" && !!node.chip.image));
+  const runningSend = useRunningSend({
+    owner: runWindowKey, btw: btwSession,
+    active: !pureChat && !pendingInteraction && !queueEdit && (preview ? previewQueueActive :
+      composerRunning && executionMatches && !!snapshot?.isStreaming && !snapshot.isCompacting),
+    steeringTarget: preview ? "steer" : snapshot?.sessionCapabilities?.steeringTarget,
+    canSteer: preview || (can("core.steer") && !!state.bootstrap?.conversationReconcile && (capabilityById.get("turn.submit")?.version ?? 0) >= 3),
+    asideVersion: preview ? 2 : can("btw.aside") && can("btw.ask") ? (capabilityById.get("btw.aside")?.version ?? 0) : 0,
+  });
   const execution = mode && mode.kind !== "btw" ? mode : undefined;
   const [executing, setExecuting] = useOwnerState(scope, false);
   const executeDraft = async (payload: ComposerSnapshot, cell: NonNullable<typeof execution>) => {
@@ -2265,17 +2280,21 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       if (ok && sameDraft(draftLive.current, payload)) replaceDraft(emptySnapshot());
       return;
     }
-    if (asideEligible(payload) && plan.kind === "prompt" && payload.text.trim() && btwSession.askAside) {
-      const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
-      const scope = runWindowKey;
-      const side = sideQuestionInput(payload.doc, zh);
-      if ("error" in side) { setComposerError(side.error); return; }
-      const ok = await sessionWait(() => btwSession.askAside!(side.text, side.images, topicId => {
-        setBtwAnchors(old => old.some(note => note.topicId === topicId) ? old
-          : [...old, { topicId, working: true, question: payload.text, anchorItemId, scope }]);
-      }));
-      if (ok && sameDraft(draftLive.current, payload)) replaceDraft(emptySnapshot());
-      if (!ok) setComposerError(zhRef.current ? "未能开始旁路问答，草稿已保留。" : "Aside could not start. Your draft was kept.");
+    if (runningSend.target && plan.kind === "prompt" && !snapshotIsEmpty(payload)) {
+      if (sending || !hostWritable || targetOffline) return;
+      setComposerError(runningSend.error);
+      if (runningSend.error) return;
+      if (runningSend.target === "aside") {
+        const anchor = preview ? "" : convoRef.current.state.items.at(-1)?.itemId ?? "";
+        const result = await sessionWait(() => runningSend.ask(payload, anchor, note =>
+          setBtwAnchors(old => old.some(item => item.topicId === note.topicId) ? old : [...old, note])));
+        if (result !== true) { if (result) setComposerError(result); return; }
+        if (sameDraft(takeComposerSnapshot(), payload)) replaceDraft(emptySnapshot());
+      } else if (preview) {
+        if (runningSend.target === "queue") enqueuePreview(payload);
+        else { replaceDraft(emptySnapshot()); if (marks) setStatusToast(t("r195.common.demoLocal")); }
+      } else if (!await dispatchPrompt(payload, { clearComposer: true, steer: runningSend.target === "steer" })) return;
+      runningSend.reset();
       return;
     }
     if (skipAsk && preview && !snapshotIsEmpty(payload)) {
@@ -2306,7 +2325,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return;
     }
     if (preview && composerRunning && slash === undefined) {
-      enqueueDraft();
+      enqueuePreview(payload);
       return;
     }
     if (snapshotIsEmpty(payload) || (pendingInteraction && !slash)) return;
@@ -2393,29 +2412,19 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     applyQueueEditResult(cancelQueueEdit({ queue: activeQueue(), editing: queueEditRef.current }));
     composerInputRef.current?.focus();
   };
-  // Preview keeps a local demonstration queue. Live Enter always goes to the Host.
-  const enqueueDraftNow = () => {
-    if (queueEditRef.current !== undefined) {
-      commitQueuedEditNow();
-      return;
-    }
-    const payload = takeComposerSnapshot();
-    if (snapshotIsEmpty(payload) || imageWarningFor(payload)) return;
-    if (preview) {
-      previewQueueSeqRef.current += 1;
-      setPreviewQueue((queue) => [...queue, queueEntryOf(payload, previewQueueSeqRef.current)]);
-      replaceDraft(emptySnapshot());
-      setComposerError(undefined);
-      return;
-    }
-    void sessionAction(() => sendPrompt());
+  const enqueuePreview = (payload: ComposerSnapshot) => {
+    if (snapshotIsEmpty(payload)) return;
+    const entry = queueEntryOf(payload, ++previewQueueSeqRef.current);
+    setPreviewQueue(queue => [...queue, entry]);
+    replaceDraft(emptySnapshot());
+    setComposerError(undefined);
   };
   const composerReadyActionRef = useRef({
-    dispatchFollowUpNow, commitQueuedEditNow, enqueueDraftNow,
+    dispatchFollowUpNow, commitQueuedEditNow, sendPrompt, route: runningSend.target,
     preview, selectedSessionId, selectedThreadId, executionTargetId: executionTarget.id, workbenchVisible,
   });
   composerReadyActionRef.current = {
-    dispatchFollowUpNow, commitQueuedEditNow, enqueueDraftNow,
+    dispatchFollowUpNow, commitQueuedEditNow, sendPrompt, route: runningSend.target,
     preview, selectedSessionId, selectedThreadId, executionTargetId: executionTarget.id, workbenchVisible,
   };
   const afterAttachments = async (run: (latest: typeof composerReadyActionRef.current) => void | Promise<void>) => {
@@ -2433,7 +2442,16 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (queueEditRef.current === undefined) return Promise.resolve();
     return afterAttachments(latest => latest.commitQueuedEditNow());
   };
-  const enqueueDraft = () => afterAttachments(latest => latest.enqueueDraftNow());
+  const submitComposer = () => {
+    if (queueEdit !== undefined) { void commitQueuedEdit(); return; }
+    void sessionAction(() => afterAttachments(latest => {
+      if (latest.route !== runningSend.target) {
+        setComposerError(zhRef.current ? "发送方式已改变，请确认后重新发送。" : "The destination changed. Check it before sending again.");
+        return;
+      }
+      return latest.sendPrompt();
+    }));
+  };
   const editQueuedMessage = (entry: QueuedMessage) => {
     const composer = takeComposerSnapshot();
     const queue = activeQueue();
@@ -2763,7 +2781,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
       return revealConversationTarget(convoScrollerRef.current, source);
     },
   };
-  const inputPreferences = useWorkspaceInputPreferences(client, snapshot?.runtimeSettings, workbenchVisible, preview, `${workspaceId ?? ""}:${selectedSessionId ?? ""}`);
+  const inputPreferences = useWorkspaceInputPreferences(client, executionMatches ? snapshot?.runtimeSettings : undefined,
+    workbenchVisible, preview, JSON.stringify([executionTarget.id, workspaceId, composerOwner]));
   const inputConfirmation = useInputConfirmation(viewIdentity);
   const changeSessionKind = (kind: SessionKind) => {
     if (kind === sessionKind) return;
@@ -2798,6 +2817,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const secrets = useMemo(() => !preview && runtimeConnected && executionMatches && secretsSessionId
     ? { client, sessionId: secretsSessionId } : null, [preview, runtimeConnected, executionMatches, secretsSessionId, client]);
   const addressee = !pureChat && composerAgentAddress(draft, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
+  const showRoute = runningSend.target && !addressee && !mode && !draft.doc.literal &&
+    planComposerSend(draft, slashCatalog, zh, draftCanStart).kind === "prompt";
+  const sendLabel = addressee ? (zh ? `发送给 ${addressee.label}` : `Send to ${addressee.label}`)
+    : showRoute ? runningSend.label : btwMode ? "BTW" : skipAsk ? skipLabel : t("composer.send");
   const stopTurn = async (withdrawIfUnanswered = false) => {
     if (preview || busy || !abortAllowed || !snapshot) return;
     const assistant = convo.engine.getSnapshot().rows.findLast(row => row.type === "assistant");
@@ -3368,10 +3391,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 <span className="composer-mode-text">{zh ? "旁路提问 · 不打断当前对话" : "Side question · the main chat keeps going"}</span>
                 <span className="composer-mode-key">{zh ? "删除开头的 ? 退出" : "Remove the leading ? to exit"}</span>
               </div>
-                : asideEligible(draft) && composerExpanded ? <div className="composer-mode-hint" data-mode="btw">
-                  <span className="composer-mode-badge"><Icon name="sparkles" extra="sm" />{zh ? "旁路问答" : "Aside"}</span>
-                  <span className="composer-mode-text">{zh ? "先回答问题，需要执行的请求会转给主任务。" : "Questions get a side answer. Action requests go to the main task."}</span>
-                </div>
+                : showRoute && (composerExpanded || textReady) ? <RunningSendPicker route={runningSend} focus={() => composerInputRef.current?.focus()} />
                 : skipAsk && <div className="composer-mode-hint" data-mode="skip" data-ready={textReady || undefined}>
                 <span className="composer-mode-badge"><Icon name="arrow-r" extra="sm" />{textReady ? skipLabel : (zh ? "提问等待中" : "Question waiting")}</span>
                 <span className="composer-mode-text">{textReady
@@ -3407,6 +3427,23 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
                     importComposerAttachment(client, composerOwner, name, data, options),
                 } : {})}
+                worktreeReady={preparationCard?.state.phase === "ready" && !!mdi?.document.ref.draftId
+                  && mdi.document.ref.workspaceId === workspaceId && mdi.document.ref.sessionId === composerOwner}
+                importPaste={!preview && !pureChat && promptChannelReady && runtime?.classification !== "limited-system" &&
+                  (can("composer.attachment.import") || (canPrepareSession && !capabilities?.capabilities.length)) ? async (name, data, options) => {
+                    const signal = options?.signal ?? new AbortController().signal;
+                    const active = runtimeConnected && executionMatches ? composerOwner : undefined;
+                    const sessionId = active ?? await sessionWait(() => prepareComposerSession(signal, true));
+                    if (!active) {
+                      const manifest = await sessionWait(() => client.query("capabilities.get", {}));
+                      if (!manifest.capabilities.some(row => row.id === "composer.attachment.import" && row.grade !== "unavailable"))
+                        throw new Error(zhRef.current ? "请升级 Runtime 后再保存会话文件。" : "Upgrade the Runtime to save session files.");
+                    }
+                    signal.throwIfAborted();
+                    if (!sessionCurrent() || differentLiveSession(sessionId)) throw new DOMException("Session changed", "AbortError");
+                    options?.onProgress?.(0);
+                    return importComposerAttachment(client, sessionId, name, data, options);
+                  } : null}
                 secrets={secrets}
                 {...(!pureChat || composerOwner ? {
                   prepareSecrets: async (signal = new AbortController().signal) => ({ client, sessionId: await sessionWait(() => prepareComposerSession(signal, true)) }),
@@ -3446,18 +3483,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   // `draft` follows only at a status boundary or a typing pause.
                   publishDraft(next, applyingDraft.current);
                 }}
-                onSubmit={() => {
-                  if (queueEdit !== undefined) {
-                    commitQueuedEdit();
-                    return;
-                  }
-                  void sessionAction(() => sendPrompt());
-                }}
-                onQueue={() => {
-                  const payload = takeComposerSnapshot();
-                  if ((!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) || inputMode(payload.text, sessionKind) || skipAsk || asideEligible(payload)) void sessionAction(() => sendPrompt());
-                  else enqueueDraft();
-                }}
+                onSubmit={submitComposer}
+                onQueue={submitComposer}
                 onFollowUp={() => {
                   const payload = takeComposerSnapshot();
                   if (payload.doc.literal || inputMode(payload.text, sessionKind) || (!pureChat && composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []))) {
@@ -3473,7 +3500,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 onEscape={() => void sessionAction(() => escapeComposer())}
                 onClearRequest={() => void sessionAction(() => clearComposer())}
                 approvalPending={pendingInteraction?.kind === "approval"}
-                onApprove={() => { if (pendingInteraction?.kind === "approval") void sessionAction(() => respond("submit", pendingInteraction.approvalType === "configuration" ? "once" : true)); }}
+                onApprove={() => { if (pendingInteraction?.kind === "approval" && pendingInteraction.approvalType !== "text-tool-calls") void sessionAction(() => respond("submit", pendingInteraction.approvalType === "configuration" ? "once" : true)); }}
                 running={composerRunning}
                 onFocus={() => setComposerExpanded(true)}
                 onPointerDown={(event) => {
@@ -3492,6 +3519,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               <p className="sr-only" id="composerHint">{
                 queueEdit !== undefined
                   ? t("composer.editingQueuedMessageHint")
+                  : showRoute ? `${sendLabel} · ${runningSend.hint}`
                   : composerRunning
                     ? t("composer.runningHint", { shortcut: formatShortcut(SHORTCUTS.followUp, "hint") })
                     : pendingInteraction
@@ -3604,6 +3632,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 </>}
                 <span className="spacer" aria-hidden="true"><i className="cmp-bar-metrics" /></span>
                 <ComposerModelPicker
+                  onOpenModels={() => { setModelConfigIntent({ tab: "providers" }); onRoute("model-config"); }}
                   onOpenFrontier={runtime195.runtime195 ? () => {
                     setModelConfigIntent({ tab: "providers", frontier: true });
                     onRoute("model-config");
@@ -3640,10 +3669,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   <PromptHistoryButton client={client} sessionId={composerOwner ?? snapshot?.sessionId} ownSession={composerOwner !== undefined}
                     available={can("history.prompts.list") && can("history.prompts.read") && runtimeConnected && !worktreeGated}
                     canDelete={can("history.prompts.delete")} composerRef={composerInputRef} />
-                  <DictationControl client={client} sessionId={composerOwner} draftId="composer" label={zh ? "工作台 / Composer" : "Workbench / Composer"} available={can("dictation.inspect") && runtimeConnected && !worktreeGated && (!pureChat || Boolean(composerOwner))} visible={workbenchVisible} composerRef={composerInputRef} ensureSession={prepareDictationSession} onSubmit={() => { if (queueEdit !== undefined) commitQueuedEdit(); else void sessionAction(() => sendPrompt()); }} onSettings={() => { setSettingsIntent("voice", "dictation"); onRoute("settings"); }} onModels={() => { setModelConfigIntent({ tab: "roles", role: "dictation" }); onRoute("model-config"); }} />
-                  {/* 运行中且没有草稿时，发送位变停止；上一轮停在没有最终汇报的尾巴上时
-                      变播放键（空输入也能点，点了继续）；有草稿时保持"加入排队栏"，
-                      否则会吃掉流式期间唯一的点击排队入口。编辑排队时始终是写回。 */}
+                  <DictationControl client={client} sessionId={composerOwner} draftId="composer" label={zh ? "工作台 / Composer" : "Workbench / Composer"} available={can("dictation.inspect") && runtimeConnected && !worktreeGated && (!pureChat || Boolean(composerOwner))} visible={workbenchVisible} composerRef={composerInputRef} ensureSession={prepareDictationSession} onSubmit={submitComposer} onSettings={() => { setSettingsIntent("voice", "dictation"); onRoute("settings"); }} onModels={() => { setModelConfigIntent({ tab: "roles", role: "dictation" }); onRoute("model-config"); }} />
+                  {/* Empty drafts keep stop/continue. A populated draft uses the same route as Enter. */}
                   {composerRunning && !textReady && queueEdit === undefined ? (
                     <button
                       className="send-btn abort"
@@ -3668,24 +3695,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                     <button
                       className="send-btn"
                       disabled={!!imageWarning || !hostWritable || worktreeGated || needsAgentWorkspace || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || slashExecuteReady || (preview && running)))}
-                      onClick={() => {
-                        setComposerExpanded(true);
-                        if (queueEdit !== undefined) {
-                          commitQueuedEdit();
-                          return;
-                        }
-                        void sessionAction(() => sendPrompt());
-                      }}
-                      data-tip={
-                        queueEdit !== undefined
-                          ? t("composer.commitQueue")
-                          : composerRunning
-                            ? t("composer.enqueue")
-                            : pendingInteraction
-                              ? t("composer.resolvePendingFirst")
-                              : t("composer.send")
-                      }
-                      aria-label={execution ? (zh ? "确认并执行" : "Confirm and run") : queueEdit !== undefined ? t("composer.commitQueueAria") : skipAsk && !btwMode ? skipLabel : btwMode ? "BTW" : t("composer.send")}
+                      onClick={() => { setComposerExpanded(true); submitComposer(); }}
+                      data-tip={queueEdit !== undefined ? t("composer.commitQueue") : showRoute || addressee || btwMode || skipAsk ? sendLabel
+                        : composerRunning ? t("composer.enqueue") : pendingInteraction ? t("composer.resolvePendingFirst") : t("composer.send")}
+                      aria-label={execution ? (zh ? "确认并执行" : "Confirm and run") : queueEdit !== undefined ? t("composer.commitQueueAria") : sendLabel}
                     >
                       <Icon name="arrow-u" extra="sm" />
                     </button>

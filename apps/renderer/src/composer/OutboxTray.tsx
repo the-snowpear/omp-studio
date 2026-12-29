@@ -13,6 +13,7 @@ export function deliveryIssue(item: Delivery, zh: boolean) {
     case "missing": return zh ? "未找到投递凭证，请人工核对。不会自动重发。" : "No receipt found. Check the conversation. Nothing will be resent automatically.";
   }
   if (item.entry.error) return item.entry.error;
+  if (item.entry.steering === "admitted") return zh ? "引导已交给当前任务，等待写入对话。" : "Steer accepted. Waiting for it to appear in the conversation.";
   if (item.entry.phase === "unknown") return zh ? "发送结果未知，请核对会话。不会自动重发。" : "Delivery is uncertain. Check the conversation. Nothing will be resent automatically.";
   return undefined;
 }
@@ -31,7 +32,9 @@ export function OutboxTray({ items, onControl, onEdit, onRetry, onReload, hasDra
   const [confirmDiscard, setConfirmDiscard] = useState<string>();
   const zh = useI18n().resolvedLanguage === "zh";
   const [delayed, setDelayed] = useState<string>();
-  const head = items[0];
+  const nextTurn = items.find(item => !item.entry.steering);
+  const direct = items.find(item => item.entry.steering === "direct");
+  const head = nextTurn ?? direct ?? items[0];
   const first = head?.entry;
   useEffect(() => {
     if (!first) return;
@@ -45,16 +48,18 @@ export function OutboxTray({ items, onControl, onEdit, onRetry, onReload, hasDra
     : first.phase === "approval" ? (zh ? "等待确认" : "Awaiting approval")
     : first.phase === "cancelled" ? (zh ? "已取消，原稿可恢复" : "Cancelled · draft saved")
     : first.phase === "failed" ? (zh ? "消息未送达" : "Not delivered")
+    : first.steering === "admitted" ? (zh ? "已提交引导" : "Steer accepted")
     : first.phase === "unknown" ? (zh ? "请核对发送结果" : "Check delivery")
     : !preparing ? (zh ? "发送已暂停" : "Sending paused")
     : items.length > 1 ? (zh ? "待发消息" : "Queued messages") : (zh ? "正在准备会话" : "Preparing conversation");
   return <TraySection label={label} source="outbox" report={{ present: true, count: items.length, note: label,
     headline: { text: deliveryIssue(head, zh) || label, tone: preparing ? "plain" : "warn" } }}>
     <div className="prompt-recovery">
-      {items.map((item, index) => {
+      {items.map(item => {
         const { entry, snapshot, transfer, problem } = item;
         const issue = deliveryIssue(item, zh);
         const uncertain = entry.phase === "unknown";
+        const laneHead = item === nextTurn || item === direct;
         const removable = !item.cancelling && (uncertain || ["failed", "paused", "cancelled"].includes(entry.phase)
           || (entry.phase === "queued" && transfer === "host"));
         const retry = entry.phase === "failed" || (entry.phase === "paused" && transfer === "local");
@@ -64,18 +69,18 @@ export function OutboxTray({ items, onControl, onEdit, onRetry, onReload, hasDra
             {snapshot?.text || (!issue && label)}
           </div>
           <div className="prompt-recovery-actions">
-            {index === 0 && entry.phase === "worktree" && <>
+            {laneHead && entry.phase === "worktree" && <>
               <button type="button" className="btn small outline" onClick={() => void onControl(entry.id, "continueHere")}>{zh ? "在此继续" : "Continue here"}</button>
               <button type="button" className="btn small primary" onClick={() => void onControl(entry.id, "createWorktree")}>{zh ? "新建工作树" : "Create worktree"}</button>
             </>}
             {problem === "attachment" && <button type="button" className="btn small outline" onClick={() => onReload(entry.id)}>
               {zh ? "重新读取原图" : "Reload photos"}</button>}
-            {index === 0 && retry && item.input && (transfer === "local" || canReconcile) &&
+            {laneHead && retry && item.input && (transfer === "local" || canReconcile) &&
               <button type="button" className="btn small primary" onClick={() => onRetry(item)}>
                 {entry.phase === "paused" ? (zh ? "继续发送" : "Resume") : (zh ? "原样重试" : "Retry unchanged")}</button>}
-            {index === 0 && transfer === "host" && ["approval", "paused"].includes(entry.phase) &&
+            {laneHead && transfer === "host" && ["approval", "paused"].includes(entry.phase) &&
               <button type="button" className="btn small primary" onClick={() => void onControl(entry.id, "resume")}>{zh ? "继续发送" : "Resume"}</button>}
-            {transfer === "host" && canSteer && index === 0 && entry.phase === "queued" &&
+            {transfer === "host" && canSteer && item === nextTurn && !item.input?.literal && entry.phase === "queued" &&
               <button type="button" className="btn small outline" onClick={() => void onControl(entry.id, "steer")}>{zh ? "插入纠偏" : "Steer now"}</button>}
             {uncertain && canReconcile && !snapshot && <button type="button" className="btn small outline" onClick={() => void onControl(entry.id, "reconcile")}>
               {zh ? "核对" : "Check delivery"}</button>}

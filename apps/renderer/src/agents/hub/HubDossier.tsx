@@ -36,6 +36,8 @@ export function HubDossierHead({
   onParent,
   onOpen,
   onRevive,
+  onStop,
+  stopWhy,
   onKill,
   onRelease,
 }: {
@@ -50,6 +52,8 @@ export function HubDossierHead({
   onParent: () => void;
   onOpen: () => void;
   onRevive: () => void;
+  onStop?: (() => void) | undefined;
+  stopWhy?: string | undefined;
   onKill: () => void;
   onRelease: () => void;
 }) {
@@ -80,7 +84,7 @@ export function HubDossierHead({
           <span>{parentName ?? (zh ? "主对话" : "Main conversation")}</span>
         </button>
         <span className="hub-dossier-kind">
-          {isAdvisor(agent) ? (zh ? "顾问" : "Advisor") : zh ? "子代理" : "Subagent"}
+          {agent.vibeWorker ? (zh ? "Vibe 工作代理" : "Vibe worker") : isAdvisor(agent) ? (zh ? "顾问" : "Advisor") : zh ? "子代理" : "Subagent"}
         </span>
       </div>
       <div className="hub-dossier-id" key={agent.id}>
@@ -149,6 +153,9 @@ export function HubDossierHead({
             {zh ? "恢复" : "Revive"}
           </button>
         ) : null}
+        {onStop && <button type="button" className="btn small outline" disabled={stopWhy !== undefined || busy} data-tip={stopWhy || undefined} onClick={onStop}>
+          <Icon name="stop" extra="sm" />{zh ? "停止当前轮" : "Stop turn"}
+        </button>}
         {ended ? (
           <button
             className="btn small outline"
@@ -169,7 +176,7 @@ export function HubDossierHead({
             onClick={onKill}
           >
             <Icon name="stop" extra="sm" />
-            {zh ? "停止" : "Stop"}
+            {zh ? "终止代理" : "Kill agent"}
           </button>
         )}
       </div>

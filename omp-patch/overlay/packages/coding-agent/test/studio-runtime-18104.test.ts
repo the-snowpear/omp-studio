@@ -635,7 +635,7 @@ test("message suggestions require opt-in, cancel when a draft appears, and still
 	const session = {
 		sessionId: "main",
 		settings,
-		model: { id: "test" },
+		model: { id: "test", provider: "test", api: "openai-completions" },
 		messages: [assistant],
 		isStreaming: false,
 		isCompacting: false,

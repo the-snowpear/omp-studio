@@ -1,3 +1,5 @@
+import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
+import { formatModelStringWithRouting } from "../../config/model-resolver";
 import { isAgentViewSession } from "../../session/agent-session-handle";
 import type { AgentSession } from "../../session/agent-session";
 import { parseCliThinkingLevel } from "../../thinking/levels";
@@ -5,6 +7,8 @@ import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import { SessionManager, extractSessionInit } from "../../session/session-manager";
 import type { PersistedSessionInit } from "../../session/session-entries";
 import type { AgentModelInspection, AgentModelOperation } from "../agent-model-protocol";
+import { runtimeText } from "../locale";
+import { StudioAgentHubError, type StudioAgentHubService } from "./agent-hub-service";
 import { ownedStudioAgent } from "./owned-sessions";
 import { SessionControlError } from "./session-control-service";
 function candidates(
@@ -16,9 +20,25 @@ function candidates(
 }
 export class StudioAgentModelService {
 	constructor(readonly session: AgentSession) {}
-	async execute(operation: AgentModelOperation): Promise<AgentModelInspection> {
+	async execute(
+		operation: AgentModelOperation,
+		hub?: Pick<StudioAgentHubService, "get">,
+	): Promise<AgentModelInspection> {
 		if (operation.sessionId !== this.session.sessionId)
 			throw new SessionControlError("COMMAND_BLOCKED", "Agent model request belongs to another session");
+		if (operation.kind === "agent.model.set" && operation.expectedGeneration !== undefined) {
+			const agent = hub?.get(operation.agentId);
+			if (agent?.generation !== operation.expectedGeneration)
+				throw new StudioAgentHubError(
+					"AGENT_GENERATION_CONFLICT",
+					runtimeText("代理已变更，请刷新。", "Agent changed. Refresh first."),
+				);
+			if (!agent.canSwitchModel)
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("此代理当前无法切换模型。", "This agent cannot switch models now."),
+				);
+		}
 		const ref = ownedStudioAgent(this.session, operation.agentId);
 		if (!ref)
 			throw new SessionControlError("COMMAND_BLOCKED", "The agent is not available in this session's registry");
@@ -26,7 +46,15 @@ export class StudioAgentModelService {
 			if (!ref.session || ref.kind === "advisor")
 				throw new SessionControlError("COMMAND_BLOCKED", "This agent has no live model controls");
 			if (operation.kind === "agent.model.set") {
-				await ref.session.applyAgentModelChange({ kind: "studio", patterns: [operation.model] });
+				try {
+					await ref.session.applyAgentModelChange({ kind: "studio", patterns: [operation.model] });
+				} catch (error) {
+					const reason = errorMessage(error);
+					throw new SessionControlError(
+						"COMMAND_BLOCKED",
+						runtimeText(`无法切换代理模型：${reason}`, `Could not switch the agent model: ${reason}`),
+					);
+				}
 			} else {
 				const effort = parseCliThinkingLevel(operation.effort);
 				if (!effort) throw new SessionControlError("INVALID_ARGUMENT", "Unknown thinking level");
@@ -45,9 +73,9 @@ export class StudioAgentModelService {
 				controllable: ref.kind !== "advisor",
 				models: session.modelRegistry
 					.getAvailable()
-					.map(model => ({ selector: `${model.provider}/${model.id}`, name: model.name })),
+					.map(model => ({ selector: formatModelStringWithRouting(model), name: model.name })),
 				thinkingLevels: model?.reasoning ? ["off", "auto", ...getSupportedEfforts(model)] : [],
-				...(model ? { selectedModel: model.provider + "/" + model.id } : {}),
+				...(model ? { selectedModel: formatModelStringWithRouting(model) } : {}),
 				...(serving
 					? { servingModel: serving.modelIdentity ?? serving.selector, usingFallback: serving.isFallback }
 					: {}),
@@ -64,11 +92,11 @@ export class StudioAgentModelService {
 				agentId: ref.id,
 				source: "live",
 				controllable: ref.kind !== "advisor",
-				...(model ? { selectedModel: `${model.provider}/${model.id}` } : {}),
+				...(model ? { selectedModel: formatModelStringWithRouting(model) } : {}),
 				...(ref.session.thinkingLevel ? { effectiveThinking: ref.session.thinkingLevel } : {}),
 				models: this.session
 					.getAvailableModels()
-					.map(model => ({ selector: `${model.provider}/${model.id}`, name: model.name })),
+					.map(model => ({ selector: formatModelStringWithRouting(model), name: model.name })),
 				thinkingLevels: model?.reasoning ? ["off", "auto", ...getSupportedEfforts(model)] : [],
 			};
 		}

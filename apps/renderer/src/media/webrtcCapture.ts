@@ -28,6 +28,7 @@ export class LiveCaptureError extends Error {
 export interface WebRtcCapture {
   audioId: string;
   state: LiveAudioState;
+  update?(state: LiveAudioState): void;
   setMuted(muted: boolean): void;
   stop(): Promise<LiveAudioState | undefined> | undefined;
 }
@@ -57,11 +58,42 @@ export async function openWebRtcCapture(options: {
   processing?: LiveAudioState["processing"];
   signal: AbortSignal;
   onFault(message: string, code?: LiveCaptureFaultCode): void;
+  onLevels?(input: number, output: number): void;
+  onIdle?(minutes: number): void;
 }): Promise<WebRtcCapture> {
   const peer = new RTCPeerConnection();
   const speaker = new Audio(); speaker.autoplay = true;
   let input: MediaStream | undefined, closed = false, signaled = false;
   let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let levelTimer: ReturnType<typeof setTimeout> | undefined;
+  let muted = false;
+  // Runtime's caller-owned SDP peer cannot see playback. Sample only this peer, not a second mic.
+  let lastActivity = performance.now(), idleMinutes = 0, working = false, lastTurn = "";
+  const update = (state: LiveAudioState) => {
+    const last = state.transcripts.at(-1);
+    const turn = last ? `${last.role}:${last.turn}:${last.text}` : "";
+    const busy = state.agentWorking || state.phase === "working";
+    if (state.idleStopMinutes !== idleMinutes || turn !== lastTurn || (working && !busy) || state.phase === "speaking") lastActivity = performance.now();
+    lastTurn = turn; working = busy; idleMinutes = state.idleStopMinutes ?? 0;
+  };
+  const sample = async () => {
+    let mic = 0, output = 0;
+    try {
+      const stats = await peer.getStats();
+      stats.forEach(row => {
+        if (row.kind !== "audio" || !Number.isFinite(row.audioLevel)) return;
+        if (row.type === "media-source" && !muted) mic = row.audioLevel;
+        if (row.type === "inbound-rtp") output = row.audioLevel;
+      });
+    } catch { /* A device may not supply statistics. Transcripts still report activity. */ }
+    if (closed) return;
+    options.onLevels?.(Math.min(1, mic * 4), Math.min(1, output * 4));
+    const now = performance.now();
+    if (output > .005) lastActivity = now;
+    const wait = idleMinutes * 60_000 * (working ? 3 : 1) + (mic > .01 ? 15_000 : 0);
+    if (idleMinutes > 0 && now - lastActivity >= wait) { options.onIdle?.(idleMinutes); stop(); return; }
+    levelTimer = setTimeout(sample, 120);
+  };
   const clearDisconnectTimer = () => {
     if (disconnectTimer !== undefined) {
       clearTimeout(disconnectTimer);
@@ -72,6 +104,8 @@ export async function openWebRtcCapture(options: {
   const stop = () => {
     if (closed) return released;
     closed = true;
+    clearTimeout(levelTimer);
+    options.onLevels?.(0, 0);
     clearDisconnectTimer();
     input?.getTracks().forEach(track => track.stop());
     peer.close(); speaker.pause(); speaker.srcObject = null;
@@ -134,6 +168,13 @@ export async function openWebRtcCapture(options: {
     options.signal.throwIfAborted();
     await peer.setRemoteDescription({ type: "answer", sdp: result.sdpAnswer });
     await waitForPeer(peer, "connectionstatechange", () => peer.connectionState === "connected", options.signal);
-    return { audioId: result.audioId, state: result.state, stop, setMuted: muted => input?.getAudioTracks().forEach(track => { track.enabled = !muted; }) };
+    update(result.state);
+    if (options.onLevels || options.onIdle) void sample();
+    return { audioId: result.audioId, state: result.state, stop, update, setMuted: value => {
+      if (muted !== value) lastActivity = performance.now();
+      muted = value;
+      input?.getAudioTracks().forEach(track => { track.enabled = !muted; });
+      if (muted) options.onLevels?.(0, 0);
+    } };
   } catch (error) { stop(); throw error; }
 }

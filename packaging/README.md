@@ -103,7 +103,7 @@ npm run pack:mac:audit            # 单独重跑审计
 
 若用 `--skip-host` 复用官方签名的 Runtime，保持默认发布公钥，不设置上面的本机密钥环境变量。私钥只用于签名，不进入安装包。
 
-前置同 `omp:build:host`（Xcode Command Line Tools、Rust、Bun ≥ 1.4.4、与目标一致的原生 Node），另用到系统自带的 `sips`、`iconutil`、`ditto`、`hdiutil`、`codesign`。`pack:mac` 按宿主原生架构（或 `OMP_TARGET_PLATFORM`/`OMP_TARGET_ARCH`，二者必须与宿主一致，交叉构建会被 `assertNativeTargetBuild` 拒绝）生成对应架构：arm64 产物在 `mac-arm64/`、`OMP-Studio-<ver>-macos-arm64.*`，x64 产物在 `mac-x64/`、`OMP-Studio-<ver>-macos-x64.*`。产物在 `outputs/installer-mac/`（gitignore）：
+前置同 `omp:build:host`（Xcode Command Line Tools、Rust、Bun ≥ 1.5.0、与目标一致的原生 Node），另用到系统自带的 `sips`、`iconutil`、`ditto`、`hdiutil`、`codesign`。`pack:mac` 按宿主原生架构（或 `OMP_TARGET_PLATFORM`/`OMP_TARGET_ARCH`，二者必须与宿主一致，交叉构建会被 `assertNativeTargetBuild` 拒绝）生成对应架构：arm64 产物在 `mac-arm64/`、`OMP-Studio-<ver>-macos-arm64.*`，x64 产物在 `mac-x64/`、`OMP-Studio-<ver>-macos-x64.*`。产物在 `outputs/installer-mac/`（gitignore）：
 
 - `mac-arm64/OMP Studio.app`（或 `mac-x64/OMP Studio.app`）：ad hoc 签名的 bundle，审计对象。
 - `OMP-Studio-<ver>-macos-arm64.dmg`（或 `-macos-x64.dmg`）：首装用，拖进「应用程序」。

@@ -45,7 +45,7 @@ import {
 } from "./omp-seam.mjs";
 import { RuntimeInstaller } from "../packages/runtime-installer/dist/src/index.js";
 
-const REAL_UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
+const REAL_UPSTREAM_COMMIT = "b5d5c0788df0edc83b960a1765eae2158de9b53e";
 const FIXTURE_COMMAND_MANIFEST_HASH = `sha256:${"c".repeat(64)}`;
 
 test("packaged capability order and hash match the Runtime protocol", () => {
@@ -180,7 +180,7 @@ test("artifact manifest carries the contract fields derived from real pin/series
     "settings.approval",
     "composer.predictions",
     "composer.audio",
-    ...WORKBENCH_OPERATION_KINDS.filter(kind => kind !== "live.audio.prepare" && kind !== "live.audio.start"),
+    ...WORKBENCH_OPERATION_KINDS.filter(kind => kind !== "live.audio.start"),
     ...UPGRADE_OPERATION_KINDS,
   ];
   assert.deepEqual(new Set(capabilities.filter(id => typedCapabilities.includes(id))), new Set(typedCapabilities));
@@ -320,11 +320,11 @@ test("real repository pin and series resolve to the pinned runtime identity", as
   assert.equal(upstream.entrypoint, "omp.exe");
   assert.deepEqual(upstream.entrypoints, { win32: "omp.exe", darwin: "omp", linux: "omp" });
   assert.deepEqual(upstream.platforms, ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"]);
-  assert.equal(upstreamVersion, "19.8.2");
+  assert.equal(upstreamVersion, "19.8.14");
   const patchsetVersion = derivePatchsetVersion(series);
   assert.match(patchsetVersion, /^studio\.\d+$/u);
   assert.equal(patchsetVersion, series.patchsetVersion);
-  assert.equal(deriveRuntimeVersion(upstreamVersion, series), `19.8.2-${patchsetVersion}`);
+  assert.equal(deriveRuntimeVersion(upstreamVersion, series), `19.8.14-${patchsetVersion}`);
   for (const name of series.patches) {
     assert.ok(existsSync(join(PATCHES_DIRECTORY, name)), `series patch must exist: ${name}`);
   }

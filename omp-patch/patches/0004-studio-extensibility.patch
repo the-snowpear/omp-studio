@@ -1,5 +1,5 @@
 diff --git a/.omp/tests/tui.test.ts b/.omp/tests/tui.test.ts
-index 0338c94a23..a9a1ee25b7 100644
+index 9ec41e23ce..1ce5a9077a 100644
 --- a/.omp/tests/tui.test.ts
 +++ b/.omp/tests/tui.test.ts
 @@ -211,7 +211,7 @@ setTerminalHeadless(false);
@@ -217,7 +217,7 @@ index e229568500..1c9d6536ba 100644
  	fn moved_window_is_reanchored() {
  		let f = FrameGeometry::for_window(&window(10, 20), 800, 600);
 diff --git a/crates/natives/src/desktop/mod.rs b/crates/natives/src/desktop/mod.rs
-index a651ca7129..e4d3ae3724 100644
+index c9cd1097c3..3825069a0b 100644
 --- a/crates/natives/src/desktop/mod.rs
 +++ b/crates/natives/src/desktop/mod.rs
 @@ -964,6 +964,7 @@ fn hold_duration(seconds: f64) -> CoreResult<Duration> {
@@ -266,7 +266,7 @@ index a651ca7129..e4d3ae3724 100644
  			backend,
  			registry: AxRegistry::default(),
  			row_read: None,
-@@ -1620,7 +1622,8 @@ impl Worker {
+@@ -1627,7 +1629,8 @@ impl Worker {
  			{
  				self.stop_gestures();
  			}
@@ -276,7 +276,7 @@ index a651ca7129..e4d3ae3724 100644
  			if matches!(
  				&request,
  				Request::Capture { .. }
-@@ -1658,6 +1661,14 @@ impl Worker {
+@@ -1665,6 +1668,14 @@ impl Worker {
  			};
  		}
  		token.check()?;
@@ -291,7 +291,7 @@ index a651ca7129..e4d3ae3724 100644
  		if self.viewer.active() && request.is_mutation() {
  			return Err(DesktopError::permission_denied(
  				"the bound remote viewer permits inspection only",
-@@ -2051,7 +2062,7 @@ impl Worker {
+@@ -2058,7 +2069,7 @@ impl Worker {
  		let Some(access) = request.app_access() else {
  			return Ok(AppWatch::default());
  		};
@@ -300,7 +300,7 @@ index a651ca7129..e4d3ae3724 100644
  			return Ok(AppWatch::default());
  		}
  		let started = Instant::now();
-@@ -2127,7 +2138,7 @@ impl Worker {
+@@ -2134,7 +2145,7 @@ impl Worker {
  		let Response::Node(Some(node)) = response else {
  			return;
  		};
@@ -309,7 +309,7 @@ index a651ca7129..e4d3ae3724 100644
  			return;
  		}
  		if let Ok(Some((pid, input))) = self.element_app(&node.ref_) {
-@@ -2227,8 +2238,7 @@ impl Worker {
+@@ -2234,8 +2245,7 @@ impl Worker {
  			Request::Observe { target, caps, options, .. } => {
  				let capture = self.capture_full(target, caps, token)?;
  				token.check()?;
@@ -319,7 +319,7 @@ index a651ca7129..e4d3ae3724 100644
  			},
  			Request::ListApplications { options, .. } => {
  				Ok(Response::Applications(applications::list(options.clone())?))
-@@ -2786,6 +2796,7 @@ struct Lifecycle {
+@@ -2796,6 +2806,7 @@ struct Lifecycle {
  struct SessionCore {
  	viewer_grant:      Arc<viewer::ViewerGrant>,
  	system_audio:      omp_voice::loopback::Recorder,
@@ -327,7 +327,7 @@ index a651ca7129..e4d3ae3724 100644
  	selector:          DisplaySelector,
  	lifecycle:         Mutex<Lifecycle>,
  	capabilities:      Arc<Mutex<Option<DesktopCapabilities>>>,
-@@ -2816,6 +2827,7 @@ impl SessionCore {
+@@ -2827,6 +2838,7 @@ impl SessionCore {
  		Arc::new(Self {
  			viewer_grant: Arc::default(),
  			system_audio: Default::default(),
@@ -335,23 +335,27 @@ index a651ca7129..e4d3ae3724 100644
  			selector,
  			lifecycle: Mutex::new(Lifecycle {
  				tx:     None,
-@@ -2845,11 +2857,14 @@ impl SessionCore {
+@@ -2857,14 +2869,17 @@ impl SessionCore {
  		let selector = self.selector.clone();
  		let caps = Arc::clone(&self.capabilities);
  		let display_awake = Arc::clone(&self.display_awake);
 +		let observation_only = self.observation_only;
- 		let agent_cursor = self.agent_cursor.load(Ordering::Acquire);
+ 		let cursor = cursor::AgentCursor::new(
+-			self.agent_cursor.load(Ordering::Acquire),
++			self.agent_cursor.load(Ordering::Acquire) && !observation_only,
+ 			Arc::clone(&self.cursor_state),
+ 		);
  		let join = thread::Builder::new()
  			.name("omp-desktop-session".into())
  			.spawn(move || {
--				Worker::new(selector, caps, display_awake, agent_cursor)
-+				let mut worker = Worker::new(selector, caps, display_awake, agent_cursor && !observation_only);
+-				Worker::new(selector, caps, display_awake, cursor).serve(&rx, DISPLAY_AWAKE_GRACE);
++				let mut worker = Worker::new(selector, caps, display_awake, cursor);
 +				worker.observation_only = observation_only;
-+				worker
- 					.serve(&rx, DISPLAY_AWAKE_GRACE);
++				worker.serve(&rx, DISPLAY_AWAKE_GRACE);
  				let _ = done_tx.send(());
  			})
-@@ -3021,13 +3036,35 @@ impl DesktopSession {
+ 			.map_err(|e| {
+@@ -3035,13 +3050,35 @@ impl DesktopSession {
  		let options = options.unwrap_or_default();
  		let escape_stops = control::escape_stop_counter(options.escape_stop_key.as_deref());
  		let agent = options.agent_id.map(Arc::from);
@@ -388,7 +392,7 @@ index a651ca7129..e4d3ae3724 100644
  	/// Asks the worker when it is idle, so permissions are read live. While
  	/// another operation holds the worker, answers from the snapshot of the
  	/// latest capabilities read or capture instead of blocking the JS thread
-@@ -3066,7 +3103,9 @@ impl DesktopSession {
+@@ -3080,7 +3117,9 @@ impl DesktopSession {
  	/// this when it acts inside a turn.
  	#[napi]
  	pub fn hold_display_until_released(&self) {
@@ -399,7 +403,7 @@ index a651ca7129..e4d3ae3724 100644
  	}
  
  	/// Lets the display sleep now if a turn holds it, without waiting behind
-@@ -3285,6 +3324,12 @@ impl DesktopSession {
+@@ -3299,6 +3338,12 @@ impl DesktopSession {
  	/// calling this method.
  	#[napi]
  	pub fn acquire_control(&self) -> Result<task::Promise<DesktopControlState>> {
@@ -412,7 +416,7 @@ index a651ca7129..e4d3ae3724 100644
  		let c = Arc::clone(&self.core);
  		let token = c.cancellation.token();
  		Ok(task::blocking("desktop.acquireControl", (), move |_| {
-@@ -4681,6 +4726,7 @@ mod capture_tests {
+@@ -4706,6 +4751,7 @@ mod capture_tests {
  			gestures: Default::default(),
  			viewer: Default::default(),
  			ax_delta: None,
@@ -420,7 +424,7 @@ index a651ca7129..e4d3ae3724 100644
  			backend: Ok(Box::new(backend)),
  			registry: AxRegistry::default(),
  			row_read: None,
-@@ -4747,6 +4793,41 @@ mod capture_tests {
+@@ -4772,6 +4818,41 @@ mod capture_tests {
  		}
  	}
  
@@ -647,10 +651,10 @@ index 84e4f316e0..5f96362fc2 100644
  			hook_session:  v.hook_session.map(|session| core::CommitHookSession {
  				session_id:   session.session_id,
 diff --git a/crates/vcs/src/git/mutate.rs b/crates/vcs/src/git/mutate.rs
-index 95afd0ebe2..661db17a1a 100644
+index 4b0bff55b4..4153512ff7 100644
 --- a/crates/vcs/src/git/mutate.rs
 +++ b/crates/vcs/src/git/mutate.rs
-@@ -420,6 +420,25 @@ impl GitRepo {
+@@ -439,6 +439,25 @@ impl GitRepo {
  			}
  			let _ = fs::write(&commit_editmsg, &message);
  		}
@@ -676,7 +680,7 @@ index 95afd0ebe2..661db17a1a 100644
  		let id = if sign {
  			sign_commit(self, &message, tree, &parents, author, committer)?
  		} else {
-@@ -3078,6 +3097,68 @@ mod tests {
+@@ -3111,6 +3130,68 @@ mod tests {
  		}
  	}
  
@@ -746,7 +750,7 @@ index 95afd0ebe2..661db17a1a 100644
  	#[test]
  	fn commit_hooks_see_alternate_index() {
 diff --git a/crates/vcs/src/types.rs b/crates/vcs/src/types.rs
-index 8ee12e305c..59b24bdb19 100644
+index f52bc21488..b2ad07426d 100644
 --- a/crates/vcs/src/types.rs
 +++ b/crates/vcs/src/types.rs
 @@ -337,6 +337,9 @@ pub struct CommitOptions {
@@ -790,7 +794,7 @@ index a0e1070932..b619f80808 100644
  export async function resolveAgyBinary(fetchImpl: FetchImpl = fetch): Promise<string> {
  	const override = $env.PI_AGY_PATH;
 diff --git a/packages/ai/src/providers/antigravity-cli/host.ts b/packages/ai/src/providers/antigravity-cli/host.ts
-index e687424522..bfdc198fe6 100644
+index 4fc625da50..a1cbe8ce87 100644
 --- a/packages/ai/src/providers/antigravity-cli/host.ts
 +++ b/packages/ai/src/providers/antigravity-cli/host.ts
 @@ -8,6 +8,7 @@ import { $which, isRecord, logger, stableStringifyJson } from "@oh-my-pi/pi-util
@@ -801,7 +805,7 @@ index e687424522..bfdc198fe6 100644
  	type PromptResponse,
  	RequestError,
  	type SessionConfigOption,
-@@ -77,6 +78,17 @@ const NOTICE_MARK = /^[^\S\n]*(?:⚠\uFE0F?[^\S\n]*)?/;
+@@ -78,6 +79,17 @@ const NOTICE_MARK = /^[^\S\n]*(?:⚠\uFE0F?[^\S\n]*)?/;
  const NOTICE_HEAD = "API error (attempt ";
  const NOTICE_ATTEMPT = /^\d*$|^\d+\)(?::.*)?$/;
  
@@ -819,7 +823,7 @@ index e687424522..bfdc198fe6 100644
  /** Per-step request settings. */
  export interface AgyStepOptions {
  	/** Account-scoped agy configuration and conversation directory; a session's conversation follows it. */
-@@ -104,6 +116,8 @@ export type AgyConnection = Pick<
+@@ -105,6 +117,8 @@ export type AgyConnection = Pick<
  /** Owned process/connection resources. close must terminate the transport and is idempotent. */
  export interface AgyTransport {
  	connection: AgyConnection;
@@ -828,7 +832,7 @@ index e687424522..bfdc198fe6 100644
  	exited: Promise<number>;
  	close(): void;
  }
-@@ -370,7 +384,11 @@ export class AgyHost implements ProviderSessionState {
+@@ -402,7 +416,11 @@ export class AgyHost implements ProviderSessionState {
  			if (plan.kind === "fresh") {
  				await this.#setup(this.#unloadConversation());
  				const created = await this.#setup(
@@ -841,7 +845,7 @@ index e687424522..bfdc198fe6 100644
  				);
  				conversationStorePath(this.#geminiDir, created.sessionId);
  				this.#own(created.sessionId);
-@@ -543,6 +561,7 @@ export class AgyHost implements ProviderSessionState {
+@@ -586,6 +604,7 @@ export class AgyHost implements ProviderSessionState {
  		const transport = await this.#setup(starting);
  		const agy: AgyProcess = {
  			connection: transport.connection,
@@ -849,7 +853,7 @@ index e687424522..bfdc198fe6 100644
  			exited: transport.exited,
  			close: () => transport.close(),
  			token,
-@@ -674,7 +693,7 @@ export class AgyHost implements ProviderSessionState {
+@@ -726,7 +745,7 @@ export class AgyHost implements ProviderSessionState {
  			const loaded = await agy.connection.loadSession({
  				sessionId: id,
  				cwd,
@@ -858,7 +862,7 @@ index e687424522..bfdc198fe6 100644
  				_meta: systemMeta(system),
  			});
  			if (this.#process !== agy || step !== this.#step || step?.controller.signal.aborted)
-@@ -1134,20 +1153,33 @@ function addUsage(total: AgyUsage, usage: AgyUsage): AgyUsage {
+@@ -1186,20 +1205,33 @@ function addUsage(total: AgyUsage, usage: AgyUsage): AgyUsage {
  
  /** Production ACP subprocess. Every resource is closed if spawning or setup throws. */
  async function startTransport(options: AgyTransportOptions): Promise<AgyTransport> {
@@ -895,7 +899,7 @@ index e687424522..bfdc198fe6 100644
  			onUpdate: options.onUpdate,
  		});
  	} catch (error) {
-@@ -1157,6 +1189,7 @@ async function startTransport(options: AgyTransportOptions): Promise<AgyTranspor
+@@ -1209,6 +1241,7 @@ async function startTransport(options: AgyTransportOptions): Promise<AgyTranspor
  	const process = agy;
  	return {
  		connection: process.connection,
@@ -904,7 +908,7 @@ index e687424522..bfdc198fe6 100644
  		close: () => {
  			bridge.close();
 diff --git a/packages/ai/src/providers/transform-messages.ts b/packages/ai/src/providers/transform-messages.ts
-index bbffc71b0a..99bd3cb23b 100644
+index 96ab51e95d..97b23022ae 100644
 --- a/packages/ai/src/providers/transform-messages.ts
 +++ b/packages/ai/src/providers/transform-messages.ts
 @@ -1,4 +1,6 @@
@@ -914,7 +918,7 @@ index bbffc71b0a..99bd3cb23b 100644
  import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
  import { carriesReasoning } from "@oh-my-pi/pi-catalog/compat/reasoning-carry";
  import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
-@@ -841,16 +843,6 @@ function normalizeAnthropicTargetToolCallId<TApi extends Api>(
+@@ -840,16 +842,6 @@ function normalizeAnthropicTargetToolCallId<TApi extends Api>(
   * - Preserves tool call structure (unlike converting to text summaries)
   * - Injects synthetic "aborted" tool results
   */
@@ -1604,10 +1608,10 @@ index 24939683d5..d1cfb20663 100644
  		const reports = rows.map(row => row.report);
  		const failures = reports.reduce((sum, report) => sum + report.results.filter(result => !result.ok).length, 0);
 diff --git a/packages/coding-agent/src/cli/bench-runtime.ts b/packages/coding-agent/src/cli/bench-runtime.ts
-index 01f8d3f999..338c489b9a 100644
+index a67fcac9be..3e67903e97 100644
 --- a/packages/coding-agent/src/cli/bench-runtime.ts
 +++ b/packages/coding-agent/src/cli/bench-runtime.ts
-@@ -112,18 +112,19 @@ export async function runWithConcurrency<T>(
+@@ -123,18 +123,19 @@ export async function runWithConcurrency<T>(
  	count: number,
  	concurrency: number,
  	run: (index: number) => Promise<T>,
@@ -1650,10 +1654,10 @@ index f30244a8e7..08fa66c632 100644
  	id: string;
  	/** `proc` for supervised commands, a module kind (`lsp`, `disasm`, `blob`, `infer`, `speech`, `predict`), or `external` for registered session children. */
 diff --git a/packages/coding-agent/src/daemon/protocol.ts b/packages/coding-agent/src/daemon/protocol.ts
-index f99b7fc348..ee45b6be48 100644
+index 05dab19d06..047b66d0f6 100644
 --- a/packages/coding-agent/src/daemon/protocol.ts
 +++ b/packages/coding-agent/src/daemon/protocol.ts
-@@ -121,11 +121,12 @@ export type DaemonOp =
+@@ -128,11 +128,12 @@ export type DaemonOp =
  	| { op: "stop"; unit: UnitRef; timeoutMs: number; generation?: string }
  	/** Remove an adopted `proc` unit from the board without signalling its process. */
  	| { op: "detach"; unit: UnitRef }
@@ -1668,7 +1672,7 @@ index f99b7fc348..ee45b6be48 100644
  			lines: number;
  			head: boolean;
  			grep?: string;
-@@ -134,7 +135,7 @@ export type DaemonOp =
+@@ -141,7 +142,7 @@ export type DaemonOp =
  			timeoutMs: number;
  	  }
  	| { op: "wait"; unit: UnitRef; for: "ready" | "exit"; pattern?: string; timeoutMs: number }
@@ -1678,50 +1682,18 @@ index f99b7fc348..ee45b6be48 100644
  	| { op: "cancel"; requestId: string }
  	/** Module RPC that needs no byte stream. */
 diff --git a/packages/coding-agent/src/daemon/server.ts b/packages/coding-agent/src/daemon/server.ts
-index 8010d694ab..977143bed8 100644
+index 5bc6c43a58..7f1bc1eb29 100644
 --- a/packages/coding-agent/src/daemon/server.ts
 +++ b/packages/coding-agent/src/daemon/server.ts
-@@ -57,6 +57,8 @@ const REPLACE_DRAIN_MS = 1_000;
-  * every request as restarting while it keeps the lock and endpoint from any successor.
-  */
- const REPLACE_TIMEOUT_MS = 30_000;
-+/** Windows may block the spawning client in CreateProcessW while the daemon is already listening. */
+@@ -59,7 +59,7 @@ const LISTEN_OPTIONS = { framing: "lines", maxFrameBytes: MAX_FRAME_BYTES } as c
+ /** How long a re-exec'd image (or one whose exec failed) retries for the lock a stepping-aside daemon briefly holds. */
+ const LOCK_HANDOVER_TIMEOUT_MS = 10_000;
+ /** Minimum idle wait for a fresh daemon before its first client connects, so the spawner still dialling can land. */
+-const STARTUP_IDLE_GRACE_MS = 3_000;
 +const STARTUP_IDLE_GRACE_MS = 15_000;
- 
- /** Daemon side of one tunnelled connection. */
- class ConnectionTunnel implements ModuleTunnel {
-@@ -188,6 +190,7 @@ class Daemon {
- 	#server: IpcServer | undefined;
- 	#touch: TouchBroker | undefined;
- 	#idleTimer: NodeJS.Timeout | undefined;
-+	#hasConnected = false;
- 	/** `upgrade` or `shutdown` began: new requests are rejected. */
- 	#closing = false;
- 	#shutdown: Promise<void> | undefined;
-@@ -296,6 +299,7 @@ class Daemon {
- 				if (hello.token !== this.#token) throw new Error("Daemon authentication failed");
- 				if (this.#closing) throw new Error("Daemon is shutting down");
- 				state.hello = hello;
-+				this.#hasConnected = true;
- 				state.client = {
- 					connectionId: state.client.connectionId,
- 					pid: hello.client.pid,
-@@ -532,11 +536,14 @@ class Daemon {
- 			return;
- 		}
- 		if (this.#idleTimer) return;
-+		const graceMs = this.#hasConnected
-+			? this.#idleExitGraceMs
-+			: Math.max(STARTUP_IDLE_GRACE_MS, this.#idleExitGraceMs);
- 		this.#idleTimer = setTimeout(() => {
- 			this.#idleTimer = undefined;
- 			if (this.#closing || this.#keepsDaemonAlive() || (this.#touch && !this.#touch.stopIfIdle())) return;
- 			void this.shutdown();
--		}, this.#idleExitGraceMs);
-+		}, graceMs);
- 	}
- }
- 
+ /** How long a replacement lets queued replies (the `upgrade` answer among them) reach their clients. */
+ const REPLACE_DRAIN_MS = 1_000;
+ /**
 diff --git a/packages/coding-agent/src/daemon/units.ts b/packages/coding-agent/src/daemon/units.ts
 index 05bf641121..6f25c909d7 100644
 --- a/packages/coding-agent/src/daemon/units.ts
@@ -1916,10 +1888,10 @@ index 68cd81c365..52510b85c8 100644
  	}
  	const row = open;
 diff --git a/packages/coding-agent/src/edit/index.ts b/packages/coding-agent/src/edit/index.ts
-index 411b3daec5..3b323a0e24 100644
+index 4a5c45abc3..8ea9a9d86b 100644
 --- a/packages/coding-agent/src/edit/index.ts
 +++ b/packages/coding-agent/src/edit/index.ts
-@@ -302,8 +302,8 @@ function aggregateDetails(
+@@ -304,8 +304,8 @@ function aggregateDetails(
  	checkoutNotices: ReadonlyMap<string, string>,
  ): EditToolDetails | undefined {
  	if (files.length === 0) return undefined;
@@ -1930,7 +1902,7 @@ index 411b3daec5..3b323a0e24 100644
  	);
  	const rejections = files.filter(file => file.rejection);
  	const rejected =
-@@ -316,6 +316,7 @@ function aggregateDetails(
+@@ -318,6 +318,7 @@ function aggregateDetails(
  		const [file] = perFileResults;
  		return {
  			...(rejected ? { rejected } : {}),
@@ -1938,7 +1910,7 @@ index 411b3daec5..3b323a0e24 100644
  			diff: file.diff,
  			firstChangedLine: file.firstChangedLine,
  			diagnostics: file.diagnostics,
-@@ -332,12 +333,12 @@ function aggregateDetails(
+@@ -334,12 +335,12 @@ function aggregateDetails(
  	}
  	return {
  		...(rejected ? { rejected } : {}),
@@ -1952,7 +1924,7 @@ index 411b3daec5..3b323a0e24 100644
  	};
  }
  
-@@ -879,7 +880,7 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
+@@ -896,7 +897,7 @@ export class EditTool implements AgentTool<TInput>, FileTouchingTool {
  		if (outcome.isError) {
  			return {
  				content: [{ type: "text", text: outcome.text }],
@@ -1975,7 +1947,7 @@ index 9f6e2e7e86..a9ae22ce12 100644
  	sessionId: string;
  	/** ID of the eval invocation, not the session or its reusable kernel. */
 diff --git a/packages/coding-agent/src/eval/executor-base.ts b/packages/coding-agent/src/eval/executor-base.ts
-index f94af3c8c5..ed41d7a5f0 100644
+index e34f8c645e..24d1233468 100644
 --- a/packages/coding-agent/src/eval/executor-base.ts
 +++ b/packages/coding-agent/src/eval/executor-base.ts
 @@ -77,6 +77,7 @@ export type KernelEnvPatch = Record<string, string | null | undefined>;
@@ -1986,7 +1958,7 @@ index f94af3c8c5..ed41d7a5f0 100644
  	cwd?: string;
  	filename?: string;
  	timeoutMs?: number;
-@@ -619,6 +620,7 @@ export async function executeWithKernelBase<
+@@ -620,6 +621,7 @@ export async function executeWithKernelBase<
  	const unregisterBridge =
  		options?.toolSession && options?.bridgeSessionId
  			? registerPyToolBridge(options.bridgeSessionId, runId, {
@@ -1994,7 +1966,7 @@ index f94af3c8c5..ed41d7a5f0 100644
  					toolSession: options.toolSession,
  					parentToolCallId: options.parentToolCallId,
  					signal: options.signal,
-@@ -638,7 +640,10 @@ export async function executeWithKernelBase<
+@@ -639,7 +641,10 @@ export async function executeWithKernelBase<
  		? formatKernelRestartNotice(`${errorLogLabel} kernel`)
  		: undefined;
  	try {
@@ -2186,7 +2158,7 @@ index 85fda752f6..5877c884e3 100644
  	};
  }
 diff --git a/packages/coding-agent/src/eval/js/executor.ts b/packages/coding-agent/src/eval/js/executor.ts
-index 2881600861..3f0e525cae 100644
+index 181e72efac..515b3dc5a1 100644
 --- a/packages/coding-agent/src/eval/js/executor.ts
 +++ b/packages/coding-agent/src/eval/js/executor.ts
 @@ -21,6 +21,7 @@ import { openCellTouchLog } from "../touch-log";
@@ -2197,7 +2169,7 @@ index 2881600861..3f0e525cae 100644
  	cwd?: string;
  	timeoutMs?: number;
  	deadlineMs?: number;
-@@ -172,6 +173,7 @@ export async function executeJs(code: string, options: JsExecutorOptions): Promi
+@@ -171,6 +172,7 @@ export async function executeJs(code: string, options: JsExecutorOptions): Promi
  				hook: await touchHookDir(),
  			},
  			runState: {
@@ -2260,7 +2232,7 @@ index b5898b96ad..33f5deb3d7 100644
  			// The parent owns process lifetime and kills the subprocess after the
  			// WorkerCore `closed` acknowledgement has crossed IPC.
 diff --git a/packages/coding-agent/src/eval/js/tool-bridge.ts b/packages/coding-agent/src/eval/js/tool-bridge.ts
-index d61db061d8..c7a3c34c98 100644
+index 823e318944..779d12b43a 100644
 --- a/packages/coding-agent/src/eval/js/tool-bridge.ts
 +++ b/packages/coding-agent/src/eval/js/tool-bridge.ts
 @@ -11,6 +11,7 @@ import type { ToolSession } from "../../tools";
@@ -2279,7 +2251,7 @@ index d61db061d8..c7a3c34c98 100644
  	session: ToolSession;
  	parentToolCallId?: string;
  	signal?: AbortSignal;
-@@ -293,7 +295,8 @@ async function dispatchSessionTool(name: string, args: unknown, options: ToolBri
+@@ -305,7 +307,8 @@ async function dispatchSessionTool(name: string, args: unknown, options: ToolBri
  					invokeEvalPrelude(request.name, request.parameters, {
  						session: options.session,
  						toolCallId,
@@ -2289,7 +2261,7 @@ index d61db061d8..c7a3c34c98 100644
  						signal,
  						cellTimeoutMs: options.cellTimeoutMs,
  						context: options.session.getToolContext?.(),
-@@ -415,12 +418,23 @@ async function runSessionTool(
+@@ -427,12 +430,23 @@ async function runSessionTool(
  	}
  	let settled = false;
  	const isMcpTool = "mcpServerName" in tool && typeof tool.mcpServerName === "string";
@@ -2316,7 +2288,7 @@ index d61db061d8..c7a3c34c98 100644
  				}
  			: undefined;
  	try {
-@@ -443,6 +457,7 @@ async function runSessionTool(
+@@ -455,6 +469,7 @@ async function runSessionTool(
  				settled = true;
  			}
  		});
@@ -2534,7 +2506,7 @@ index cc43c191a9..12b4d62ffb 100644
  		intent: options?.intent ? extensionJobText(options.intent) : undefined,
  	});
 diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
-index da90ad4b17..cd38a7ca3b 100644
+index 999970e71b..2f95a08588 100644
 --- a/packages/coding-agent/src/extensibility/extensions/runner.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
 @@ -1,6 +1,7 @@
@@ -2590,7 +2562,7 @@ index da90ad4b17..cd38a7ca3b 100644
  	#trackUserWait?: UserWaitTracker;
  	#errorListeners: Set<ExtensionErrorListener> = new Set();
  	#getModel: () => Model | undefined = () => undefined;
-@@ -723,6 +747,7 @@ export class ExtensionRunner {
+@@ -725,6 +749,7 @@ export class ExtensionRunner {
  	#sessionStartEvent: RunnerEmitEvent | undefined;
  	/** The newest todo list not yet handed to its backend; see {@link syncTodoBackend}. */
  	#todoPending: TodoBackendList | undefined;
@@ -2598,7 +2570,7 @@ index da90ad4b17..cd38a7ca3b 100644
  	/** Tail of the todo backend calls, which run one at a time. Never rejects. */
  	#todoCalls: Promise<void> = Promise.resolve();
  	/** A delivery is queued and has not started: a list set meanwhile goes out with it. */
-@@ -1038,6 +1063,35 @@ export class ExtensionRunner {
+@@ -1040,6 +1065,35 @@ export class ExtensionRunner {
  		return this.#toolCallPreflight?.judge?.(purpose, settingsOverride);
  	}
  
@@ -2634,7 +2606,7 @@ index da90ad4b17..cd38a7ca3b 100644
  	initialize(
  		actions: ExtensionActions,
  		contextActions: ExtensionContextActions,
-@@ -1325,7 +1379,7 @@ export class ExtensionRunner {
+@@ -1327,7 +1381,7 @@ export class ExtensionRunner {
  			this.#fileFallbackDisposers.push(
  				addFileWriteFallback(async req => {
  					if (this.#suspendedExtensions.has(ext)) return false;
@@ -2643,7 +2615,7 @@ index da90ad4b17..cd38a7ca3b 100644
  					ctx.ui = this.#uiForOwner(this.#uiContext, ext.resolvedPath);
  					for (const handler of ext.fileWriteFallbackHandlers) {
  						try {
-@@ -1345,7 +1399,7 @@ export class ExtensionRunner {
+@@ -1347,7 +1401,7 @@ export class ExtensionRunner {
  			this.#fileFallbackDisposers.push(
  				addFileDeleteFallback(async req => {
  					if (this.#suspendedExtensions.has(ext)) return false;
@@ -2652,7 +2624,7 @@ index da90ad4b17..cd38a7ca3b 100644
  					ctx.ui = this.#uiForOwner(this.#uiContext, ext.resolvedPath);
  					for (const handler of ext.fileDeleteFallbackHandlers) {
  						try {
-@@ -1797,8 +1851,8 @@ export class ExtensionRunner {
+@@ -1799,8 +1853,8 @@ export class ExtensionRunner {
  	}
  
  	/** Link schemes claimed with `registerLinkScheme`; none while `extensionRenderers.assistantText` is off. */
@@ -2663,7 +2635,7 @@ index da90ad4b17..cd38a7ca3b 100644
  		const owners = new Map<string, Extension>();
  		for (const ext of this.#drawingExtensions()) {
  			for (const scheme of ext.linkSchemes) {
-@@ -1817,6 +1871,10 @@ export class ExtensionRunner {
+@@ -1819,6 +1873,10 @@ export class ExtensionRunner {
  		return [...owners.keys()];
  	}
  
@@ -2674,7 +2646,7 @@ index da90ad4b17..cd38a7ca3b 100644
  	/** Todo backends by id. When extensions reuse an id, the first one loaded keeps it. */
  	getTodoBackends(): Map<string, { extension: Extension; definition: TodoBackendDefinition }> {
  		const backends = new Map<string, { extension: Extension; definition: TodoBackendDefinition }>();
-@@ -1837,6 +1895,7 @@ export class ExtensionRunner {
+@@ -1839,6 +1897,7 @@ export class ExtensionRunner {
  	syncTodoBackend(backend: string, phases: TodoPhase[]): void {
  		if (this.#todoClosed) return;
  		this.#todoPending = { backend, phases, sessionId: this.sessionManager.getSessionId() };
@@ -2682,7 +2654,7 @@ index da90ad4b17..cd38a7ca3b 100644
  		if (this.#sessionStartEvent) this.#queueTodoBackendCall();
  	}
  
-@@ -2004,6 +2063,7 @@ export class ExtensionRunner {
+@@ -2006,6 +2065,7 @@ export class ExtensionRunner {
  		if (!pending || pending.sessionId !== this.sessionManager.getSessionId()) return;
  		const owner = this.getTodoBackends().get(pending.backend);
  		if (!owner) {
@@ -2690,7 +2662,7 @@ index da90ad4b17..cd38a7ca3b 100644
  			if (this.#reportedTodoBackend === pending.backend) return;
  			this.#reportedTodoBackend = pending.backend;
  			this.emitError({
-@@ -2023,8 +2083,11 @@ export class ExtensionRunner {
+@@ -2025,8 +2085,11 @@ export class ExtensionRunner {
  			(sent === "none"
  				? pending.phases.length === 0
  				: sent?.extension === extension && sent.definition === definition && Bun.deepEquals(sent.list, pending))
@@ -2703,7 +2675,7 @@ index da90ad4b17..cd38a7ca3b 100644
  		this.#todoSent = undefined;
  		const taken = await this.#runHandlerWithTimeout(
  			async (event, ctx) => {
-@@ -2039,6 +2102,8 @@ export class ExtensionRunner {
+@@ -2041,6 +2104,8 @@ export class ExtensionRunner {
  			this.#todoGivenUp.signal,
  		);
  		if (taken) this.#todoSent = { list: pending, extension, definition };
@@ -2712,7 +2684,7 @@ index da90ad4b17..cd38a7ca3b 100644
  	}
  
  	/** Report, once per id, the extensions whose registration of the selected id loses to `owner`. */
-@@ -2067,8 +2132,8 @@ export class ExtensionRunner {
+@@ -2069,8 +2134,8 @@ export class ExtensionRunner {
  	 * Like a command or shortcut, a click is the user's own action, and its handler may open a
  	 * dialog: it runs without the event-handler timeout. A failure is reported, not thrown.
  	 */
@@ -2723,7 +2695,7 @@ index da90ad4b17..cd38a7ca3b 100644
  		const colon = url.indexOf(":");
  		if (colon <= 0) return false;
  		const scheme = url.slice(0, colon).toLowerCase();
-@@ -2169,6 +2234,7 @@ export class ExtensionRunner {
+@@ -2171,6 +2236,7 @@ export class ExtensionRunner {
  			onUpdate?: AgentToolUpdateCallback;
  		},
  		agent: ExtensionAgentIdentity = this.agent,
@@ -2731,7 +2703,7 @@ index da90ad4b17..cd38a7ca3b 100644
  	): ExtensionContext {
  		const getModel = model ? () => model : this.#getModel;
  		const runEphemeralTurn = this.#runEphemeralTurnFn;
-@@ -2178,16 +2244,7 @@ export class ExtensionRunner {
+@@ -2180,16 +2246,7 @@ export class ExtensionRunner {
  		};
  		const getSessionModes = () => this.#sessionModes;
  		const getSkills = () => this.#skillsView();
@@ -2749,7 +2721,7 @@ index da90ad4b17..cd38a7ca3b 100644
  		return {
  			ui: delegation?.extensionPath ? this.#uiForPath(delegation.extensionPath) : this.#uiContext,
  			mode: this.#mode,
-@@ -2257,24 +2314,7 @@ export class ExtensionRunner {
+@@ -2259,24 +2316,7 @@ export class ExtensionRunner {
  					}
  				: undefined,
  			startLive: this.#startLiveFn,
@@ -2775,7 +2747,7 @@ index da90ad4b17..cd38a7ca3b 100644
  			localProtocolOptions: this.localProtocolOptions,
  			memory: this.#getMemoryFn?.(),
  			// A getter, not a value: `createHandlerContext` scopes a handler via `Object.create(ctx)`, and
-@@ -2340,11 +2380,51 @@ export class ExtensionRunner {
+@@ -2342,11 +2382,51 @@ export class ExtensionRunner {
  		for (const dispose of this.#fileFallbackDisposers.splice(0)) dispose();
  	}
  
@@ -2828,7 +2800,7 @@ index da90ad4b17..cd38a7ca3b 100644
  			// The spread copied a snapshot; keep the list live across `reload()`.
  			get skills() {
  				return getSkills();
-@@ -2408,6 +2488,7 @@ export class ExtensionRunner {
+@@ -2410,6 +2490,7 @@ export class ExtensionRunner {
  									? budget
  									: undefined,
  							);
@@ -2837,7 +2809,7 @@ index da90ad4b17..cd38a7ca3b 100644
  								handler(event, handlerContext),
  							);
 diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
-index ba989d6b23..71b49498a3 100644
+index a81966be0d..92b8ba793f 100644
 --- a/packages/coding-agent/src/extensibility/extensions/types.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/types.ts
 @@ -117,7 +117,7 @@ import type { CustomMessagePayload } from "../../session/messages";
@@ -3377,10 +3349,10 @@ index 5eb75b2e1e..a0d16d9326 100644
      if ok:
          _send({"id": req_id, "ok": True, "result": result, "dirty": _DIRTY})
 diff --git a/packages/coding-agent/src/internal-urls/cfg-protocol.ts b/packages/coding-agent/src/internal-urls/cfg-protocol.ts
-index 11afdaf21d..04947d72cb 100644
+index 65c57c7424..eaceb9bca5 100644
 --- a/packages/coding-agent/src/internal-urls/cfg-protocol.ts
 +++ b/packages/coding-agent/src/internal-urls/cfg-protocol.ts
-@@ -110,6 +110,11 @@ export interface CfgApprovalHost {
+@@ -111,6 +111,11 @@ export interface CfgApprovalHost {
  }
  
  let approvalHost: CfgApprovalHost | null = null;
@@ -3393,7 +3365,7 @@ index 11afdaf21d..04947d72cb 100644
  let approvalQueue: Promise<unknown> = Promise.resolve();
  /** "Always for this session" answer: which session it covers and whether it extends to `/save`. */
 diff --git a/packages/coding-agent/src/launch/services.ts b/packages/coding-agent/src/launch/services.ts
-index e39fb87a16..06938c4a47 100644
+index 9f3bb1f492..5fc1e09fdd 100644
 --- a/packages/coding-agent/src/launch/services.ts
 +++ b/packages/coding-agent/src/launch/services.ts
 @@ -40,6 +40,11 @@ export interface ServiceReady {
@@ -3408,7 +3380,7 @@ index e39fb87a16..06938c4a47 100644
  	name: string;
  	command: string;
  	cwd?: string;
-@@ -268,7 +273,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
+@@ -280,7 +285,7 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
  	session.registerSessionChangeCallback?.(detach);
  }
  
@@ -3417,7 +3389,7 @@ index e39fb87a16..06938c4a47 100644
  	session: ToolSession,
  	operation: O,
  	signal?: AbortSignal,
-@@ -294,7 +299,7 @@ export async function listRegisteredServicePids(signal: AbortSignal): Promise<nu
+@@ -306,7 +311,7 @@ export async function listRegisteredServicePids(signal: AbortSignal): Promise<nu
  }
  
  export async function listServices(session: ToolSession, signal?: AbortSignal): Promise<UnitSnapshot[]> {
@@ -3426,7 +3398,7 @@ index e39fb87a16..06938c4a47 100644
  		session,
  		{ op: "list", scope: await sessionScope(session), kind: SERVICE_KIND },
  		signal,
-@@ -350,7 +355,7 @@ async function readServiceLogs(
+@@ -362,7 +367,7 @@ async function readServiceLogs(
  	lines: number,
  	signal?: AbortSignal,
  ): Promise<DaemonLogs> {
@@ -3435,7 +3407,7 @@ index e39fb87a16..06938c4a47 100644
  		session,
  		{
  			op: "logs",
-@@ -440,7 +445,15 @@ export async function startService(
+@@ -452,7 +457,15 @@ export async function startService(
  	// its script makes. A URL directory is entered by that shell; the process starts on the host.
  	const urlCwd = params.cwd !== undefined && isUrlPath(params.cwd) ? params.cwd : undefined;
  	const source = params.seed ? await writeServiceSeed(scope, params.name, params.seed) : undefined;
@@ -3451,7 +3423,7 @@ index e39fb87a16..06938c4a47 100644
  		...shellProcessCommand({
  			command: `${shell.prefix ? `${shell.prefix} ` : ""}${params.command}`,
  			source,
-@@ -448,7 +461,7 @@ export async function startService(
+@@ -460,7 +473,7 @@ export async function startService(
  		}),
  		env: { ...shell.env, ...params.env },
  		cwd: serviceDirectory(urlCwd === undefined ? params.cwd : undefined, session.cwd),
@@ -3460,7 +3432,7 @@ index e39fb87a16..06938c4a47 100644
  		ready: ready
  			? {
  					log: ready.log,
-@@ -459,13 +472,17 @@ export async function startService(
+@@ -471,13 +484,17 @@ export async function startService(
  			: undefined,
  		notify: params.notify,
  	};
@@ -3483,7 +3455,7 @@ index e39fb87a16..06938c4a47 100644
  		session,
  		{
  			op: "open",
-@@ -474,15 +491,15 @@ export async function startService(
+@@ -486,15 +503,15 @@ export async function startService(
  			proc,
  			policy,
  			owner: openOwner(session, params.notify),
@@ -3502,7 +3474,7 @@ index e39fb87a16..06938c4a47 100644
  		const pid = described?.unit.pids[0];
  		const state = described
  			? `${params.name} is ${described.unit.state}${pid === undefined ? "" : ` (pid ${pid})`}; read proc://${params.name}`
-@@ -499,7 +516,7 @@ export async function startService(
+@@ -511,7 +528,7 @@ export async function startService(
  		return { daemon: launched, readyTimedOut: readyPending(launched), readyInterrupted: false, notifyArmed };
  	const timeoutMs = Math.max(0, (proc.ready?.timeoutMs ?? 0) - (Date.now() - launched.startedAt));
  	try {
@@ -3511,7 +3483,7 @@ index e39fb87a16..06938c4a47 100644
  			session,
  			{ op: "wait", unit: ref, for: "ready", timeoutMs },
  			signal ? AbortSignal.any([signal, readyInterrupt]) : readyInterrupt,
-@@ -540,7 +557,7 @@ export async function adoptService(
+@@ -552,7 +569,7 @@ export async function adoptService(
  			ownerId: session.getAgentId?.() ?? undefined,
  		});
  	const persist = cfgLaunchPersist.get(session.settings);
@@ -3520,7 +3492,7 @@ index e39fb87a16..06938c4a47 100644
  		session,
  		{
  			op: "open",
-@@ -568,13 +585,13 @@ export async function sendService(
+@@ -580,13 +597,13 @@ export async function sendService(
  	signal?: AbortSignal,
  ): Promise<UnitSnapshot> {
  	const data = /[\r\n]$/.test(content) ? content : `${content}\r`;
@@ -3536,7 +3508,7 @@ index e39fb87a16..06938c4a47 100644
  		session,
  		{ op: "stop", unit: await serviceRef(session, name), timeoutMs: 5_000 },
  		signal,
-@@ -586,21 +603,21 @@ export async function stopService(session: ToolSession, name: string, signal?: A
+@@ -598,21 +615,21 @@ export async function stopService(session: ToolSession, name: string, signal?: A
  
  /** Read a named service's current status from this project's registry. */
  export async function describeService(session: ToolSession, name: string, signal?: AbortSignal): Promise<UnitSnapshot> {
@@ -3561,7 +3533,7 @@ index e39fb87a16..06938c4a47 100644
  	const { owned, unownedLeases } = serviceState(session);
  	unownedLeases.delete(name);
  	if (owned.get(name)?.id === unit.id) {
-@@ -615,18 +632,22 @@ export async function modeService(
+@@ -627,18 +644,22 @@ export async function modeService(
  	name: string,
  	mode: "persist" | "session" | "detached",
  	signal?: AbortSignal,
@@ -3586,7 +3558,7 @@ index e39fb87a16..06938c4a47 100644
  						session,
  						{ op: "open", ...ref, owner: serviceOwner(session) ?? undefined, awaitReady: false },
  						signal,
-@@ -635,11 +656,11 @@ export async function modeService(
+@@ -647,11 +668,11 @@ export async function modeService(
  			: undefined;
  	let unit: UnitSnapshot;
  	try {
@@ -3601,10 +3573,10 @@ index e39fb87a16..06938c4a47 100644
  					service: name,
  					error: releaseError instanceof Error ? releaseError.message : String(releaseError),
 diff --git a/packages/coding-agent/src/mcp/eval-namespaces.ts b/packages/coding-agent/src/mcp/eval-namespaces.ts
-index a0c7fea4aa..51c672e1d9 100644
+index d28c2f96c6..40393e832e 100644
 --- a/packages/coding-agent/src/mcp/eval-namespaces.ts
 +++ b/packages/coding-agent/src/mcp/eval-namespaces.ts
-@@ -214,7 +214,7 @@ function hintRequest(namespace: MCPNamespace): RoutingHintRequest {
+@@ -213,7 +213,7 @@ function hintRequest(namespace: MCPNamespace): RoutingHintRequest {
  		name: namespace.name,
  		description: request,
  		placeholder: "",
@@ -3613,7 +3585,7 @@ index a0c7fea4aa..51c672e1d9 100644
  		render: () => request,
  	};
  }
-@@ -373,6 +373,10 @@ export class MCPEvalNamespaceCatalog {
+@@ -372,6 +372,10 @@ export class MCPEvalNamespaceCatalog {
  		return [...next.values()].map(entry => entry.prelude);
  	}
  
@@ -3637,7 +3609,7 @@ index 7ad1bebc26..90305266a2 100644
  {% endif %}
  {% if hasMcpMount %}
 diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
-index 72916e75c0..684c2179e1 100644
+index 50045843ff..9e72c81cdc 100644
 --- a/packages/coding-agent/src/sdk.ts
 +++ b/packages/coding-agent/src/sdk.ts
 @@ -1,4 +1,5 @@
@@ -3646,7 +3618,7 @@ index 72916e75c0..684c2179e1 100644
  import { ChangeJournal } from "./commit/selective/journal";
  import { createCommitPrelude } from "./commit/selective/prelude-definition";
  import { cfgDisasmBackend } from "./disasm/active";
-@@ -289,6 +290,7 @@ import { getReadableCompactionEntry, getRestorableSessionModels } from "./sessio
+@@ -300,6 +301,7 @@ import { getReadableCompactionEntry, getRestorableSessionModels } from "./sessio
  import { completionRecord, journalCompletion } from "./session/model-usage-journal";
  import { extractSessionInit, SessionManager } from "./session/session-manager";
  import { customSessionStorage } from "./session/session-storage";
@@ -3654,7 +3626,7 @@ index 72916e75c0..684c2179e1 100644
  import { cfgOffline } from "./config/auxiliary-model-policy";
  import { SHAPE_RULE } from "./spotlight/shape";
  import { buildCallContext } from "./spotlight/context";
-@@ -343,6 +345,7 @@ import { AgentOutputManager } from "./task/output-manager";
+@@ -355,6 +357,7 @@ import { PromptCacheFanout, type PromptCacheFanoutMember, sendWithPromptCacheHea
  import { wrapStreamFnWithProviderConcurrency } from "./task/provider-concurrency";
  import { sessionDelegationBias } from "./task/prompt-policy";
  import { spawnRootSessionId } from "./task/root-session";
@@ -3662,7 +3634,7 @@ index 72916e75c0..684c2179e1 100644
  import { isScoutSpawnable } from "./task/spawn-policy";
  import { isMainThread } from "./thread/identity";
  import type { StructuredSubagentSchemaMode } from "./task/task-details";
-@@ -408,7 +411,12 @@ import { createBrowserPrelude } from "./tools/browser/host-prelude";
+@@ -420,7 +423,12 @@ import { createBrowserPrelude } from "./tools/browser/host-prelude";
  import { isMCPToolName, normalizeToolNames, presentationOrder } from "./tools/builtin-names";
  import { createRatchetPrelude } from "./ratchet/prelude-definition";
  import { createArchivePrelude } from "./archive/prelude-definition";
@@ -3676,16 +3648,16 @@ index 72916e75c0..684c2179e1 100644
  import { isIrcEnabled } from "./irc/messaging";
  import { imageGenTool } from "./tools/image-gen";
  import { isFindEnabled } from "./tools/jfind";
-@@ -452,6 +460,8 @@ import {
- } from "./tools/settings";
- import { cfgToolsFormat, cfgToolsTextToolCalls } from "./session/context-settings";
+@@ -465,6 +473,8 @@ import {
+ import { cfgToolsFormat } from "./session/context-settings";
+ import { textToolCallsAllowed } from "./session/text-tool-call-consent";
  import { cfgAutolearnEnabled, cfgAutolearnMaxTurns } from "./autolearn/settings";
 +import { DEFAULT_CHAT_SYSTEM_PROMPT, type StudioChatSystemPromptConfig } from "./session/session-entries";
 +import { requiresNativeTools } from "@oh-my-pi/pi-catalog/compat/tools";
  import { cfgBrowserEnabled } from "./tools/browser/settings";
  import {
  	cfgDefaultThinkingLevel,
-@@ -700,6 +710,8 @@ function applyMCPEnvironment(result: { exaApiKeys: string[] }): void {
+@@ -714,6 +724,8 @@ function logMCPLoadErrors(errors: MCPLoadResult["errors"]): void {
  
  // Types
  export interface CreateAgentSessionOptions {
@@ -3694,7 +3666,7 @@ index 72916e75c0..684c2179e1 100644
  	/** Working directory for project-local discovery. Default: getProjectDir() */
  	cwd?: string;
  	/** Additional workspace directories beyond cwd (multi-root), absolute or cwd-relative. */
-@@ -1277,8 +1289,8 @@ export interface CreateAgentSessionResult {
+@@ -1303,8 +1315,8 @@ export interface CreateAgentSessionResult {
  	session: AgentSession;
  	/** Extensions result (loaded extensions + runtime) */
  	extensionsResult: LoadExtensionsResult;
@@ -3705,7 +3677,7 @@ index 72916e75c0..684c2179e1 100644
  	/** MCP manager for server lifecycle management (undefined if MCP disabled) */
  	mcpManager?: MCPManager;
  	/** Warning if session was restored with a different model than saved */
-@@ -1808,6 +1820,7 @@ const CAPTURE_ADVERTISED_KEYS = [
+@@ -1849,6 +1861,7 @@ const CAPTURE_ADVERTISED_KEYS = [
  /** `AgentTool` keys that run code or let a call reach an effect; a refused copy has none of them. */
  const CAPTURE_DROPPED_KEYS = [
  	"execute",
@@ -3713,7 +3685,7 @@ index 72916e75c0..684c2179e1 100644
  	"servesToolCommandLine",
  	"openArgStream",
  	"docTopics",
-@@ -2132,14 +2145,49 @@ export function createAutoLearnCaptureRunner(
+@@ -2173,14 +2186,49 @@ export function createAutoLearnCaptureRunner(
   * ```
   */
  export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
@@ -3765,7 +3737,7 @@ index 72916e75c0..684c2179e1 100644
  	if (
  		(options.systemPromptTemplate !== undefined || options.promptFiles?.systemPromptTemplateFile !== undefined) &&
  		(options.customSystemPrompt !== undefined || options.promptFiles?.systemPromptFile !== undefined)
-@@ -2301,7 +2349,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2342,7 +2390,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	// on the next prompt rebuild (see rebuildSystemPrompt).
  	let workspaceTreePromise: Promise<WorkspaceTree> | undefined = options.workspaceTree
  		? Promise.resolve(options.workspaceTree)
@@ -3774,7 +3746,7 @@ index 72916e75c0..684c2179e1 100644
  			? scanWorkspaceTree(cwd)
  			: undefined;
  	// Conversation, directory, and transcript epoch the current tree describes.
-@@ -2369,7 +2417,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2410,7 +2458,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	// another stat (and an fs worker) on the dead mount and wait the full deadline again.
  	const repoLookups = new Map<string, { lookup: Promise<ActiveRepoContext | null>; stuck: boolean }>();
  	const resolveRepoContext = async (repoCwd: string) => {
@@ -3783,7 +3755,7 @@ index 72916e75c0..684c2179e1 100644
  		let entry = repoLookups.get(repoCwd);
  		if (entry?.stuck) return null;
  		if (!entry) {
-@@ -2389,9 +2437,18 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2430,9 +2478,18 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	};
  	const activeRepoContextPromise = logger.time("resolveActiveRepoContext", resolveRepoContext, cwd);
  	activeRepoContextPromise.catch(() => {});
@@ -3804,7 +3776,7 @@ index 72916e75c0..684c2179e1 100644
  	advisorConfigsPromise.catch(() => {});
  	const promptTemplatesPromise = options.promptTemplates
  		? Promise.resolve(options.promptTemplates)
-@@ -2999,8 +3056,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3040,8 +3097,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			isToolActive: name => activeToolNames.has(name),
  			setActiveToolNames,
  			toolRegistry,
@@ -3815,7 +3787,7 @@ index 72916e75c0..684c2179e1 100644
  			advertiseHeadlessAsk: options.advertiseHeadlessAsk,
  			advertiseVibeTools: options.advertiseVibeTools === true && isSubagentSession,
  			settingsApproval: options.settingsApproval === true && !isSubagentSession,
-@@ -3150,10 +3207,26 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3193,10 +3250,26 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				// Session artifacts (local:// plans, outputs) are never commit material.
  				if (!journal || change.path.startsWith(`${journal.dir}${path.sep}`)) return;
  				const owner = change.agent ?? journalAgent;
@@ -3842,7 +3814,7 @@ index 72916e75c0..684c2179e1 100644
  					path: change.path,
  					before: change.before,
  					after: change.after,
-@@ -3279,6 +3352,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3328,6 +3401,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			return [...enabled, ...mcpNamespaces.preludes(evalBound, { taken, groupAbove: mcpNamespaceThreshold() })];
  		};
  		toolSession.getEvalPreludes = getEvalPreludes;
@@ -3851,7 +3823,7 @@ index 72916e75c0..684c2179e1 100644
  		// SessionTools owns the advertised snapshot; before it exists the base
  		// prompt is built from, and therefore advertises, the live set.
  		toolSession.getAdvertisedEvalPreludes = () => session?.getAdvertisedEvalPreludes() ?? getEvalPreludes();
-@@ -4800,8 +4875,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4853,8 +4928,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// `auto` enforces the per-model policy (inline for Gemini, off otherwise), so
  		// a mid-session model switch re-decides it. Prompt and agent (description
  		// pruning) must agree: every prompt rebuild re-syncs the agent's pruning.
@@ -3865,7 +3837,7 @@ index 72916e75c0..684c2179e1 100644
  		// Wire descriptions are pruned only when the prompt actually carries the tool inventory;
  		// the initial build sets it before the agent exists, later rebuilds re-sync the agent.
  		let pruneToolDescriptions = false;
-@@ -4814,6 +4892,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4867,6 +4945,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// constructed) and refreshed on every later rebuild via
  		// `setAdvisorMemoryPrompt`.
  		let advisorMemoryPrompt: string | undefined;
@@ -3874,7 +3846,7 @@ index 72916e75c0..684c2179e1 100644
  		// The process agent dir uses the process-wide store; a session rooted in
  		// another agent dir keeps its own, closed when the session is disposed.
  		// Either opens only when a hint is first looked up, so a session that
-@@ -4883,8 +4963,20 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4951,9 +5031,21 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			tools,
  			toolCommands,
  			hiddenSkillNames,
@@ -3891,11 +3863,12 @@ index 72916e75c0..684c2179e1 100644
 +				return { systemPrompt: text ? [text] : [] };
 +			}
  			const promptCwd = sessionManager.getCwd();
+ 			const modelInstructionsLoad = loadModelInstructions(promptCwd, agentDir);
 +			const promptModel = previewModel ?? agent?.state.model ?? model;
  			let activeRepoContext = initialActiveRepoContext;
  			// Re-discover rules and context files from disk on every session-scoped
  			// rebuild. The rule buckets are otherwise frozen at
-@@ -4895,7 +4987,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4964,7 +5056,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			// injection state is retained only for rule names that remain registered.
  			// Sessions handed an explicit rule set (subagents inherit the parent's) keep it
  			// but still re-bucket, so live `ttsr.*` filter changes apply to them too.
@@ -3904,7 +3877,7 @@ index 72916e75c0..684c2179e1 100644
  				const disabledExtensions = [...cfgDisabledExtensions.get(settings)];
  				// These reads share only the cwd and discovery scope. Start them together:
  				// a slow repository lookup must not delay context files or rules, including
-@@ -4946,30 +5038,39 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5015,30 +5107,39 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  					setActiveRules(nextActiveRules);
  				}
  			}
@@ -3959,19 +3932,38 @@ index 72916e75c0..684c2179e1 100644
  				};
  			}
  
-@@ -5061,9 +5162,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5126,16 +5227,16 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 					])
+ 				: [];
+ 			const appendPrompt = composeAppendPrompt(appendParts, fileAppend ?? options.appendSystemPrompt);
+-			modelInstructions = await modelInstructionsLoad;
++			const instructions = await modelInstructionsLoad;
++			if (previewModel === undefined) modelInstructions = instructions;
+ 			// Owned/in-band tool dialects (non-native) require the full functions-
  			// namespace catalog; native tool calling lets the compact name list suffice.
+-			const promptModel = agent?.state.model ?? model;
  			const nativeTools =
- 				!cfgToolsTextToolCalls.get(settings) ||
--				resolveDialect(cfgToolsFormat.get(settings), agent?.state.model ?? model) === undefined;
-+				resolveDialect(cfgToolsFormat.get(settings), promptModel) === undefined;
+ 				promptModel === undefined ||
+ 				!textToolCallsAllowed(settings, promptModel) ||
+ 				resolveDialect(cfgToolsFormat.get(settings), promptModel) === undefined;
  			const includeWorkspaceTree = cfgIncludeWorkspaceTree.get(settings);
 -			if (includeWorkspaceTree && !options.workspaceTree) {
 +			if (includeWorkspaceTree && !options.workspaceTree && previewModel === undefined) {
  				const treeRoot = path.resolve(promptCwd);
  				const treeEpoch = hasSession ? session.transcriptEpoch : 0;
  				const conversation = sessionManager.getSessionId();
-@@ -5136,7 +5237,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5189,7 +5290,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				resolvedCustomPrompt: filePrompt ?? options.customSystemPrompt,
+ 				systemPromptTemplate: fileTemplate ?? options.systemPromptTemplate,
+ 				modelSystemPromptTemplates: systemPromptTemplatePatterns.get(settings),
+-				modelInstructions: selectModelInstructions(agent?.state.model ?? model),
++				modelInstructions: previewModel
++					? resolveModelInstructions(instructions, previewModel)
++					: selectModelInstructions(promptModel),
+ 				skills: cfgSkillful.get(settings) ? (session?.skills ?? skills) : [],
+ 				hiddenSkills: hiddenSkillNames,
+ 				contextFiles,
+@@ -5209,7 +5312,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				eagerTasksAlways: agentKind === "main" && cfgTaskEager.get(settings) === "always",
  				taskBatch: cfgTaskBatch.get(settings),
  				scoutAvailable: isScoutSpawnable(cfgTaskDisabledAgents.get(settings), options.spawns ?? "*"),
@@ -3980,7 +3972,7 @@ index 72916e75c0..684c2179e1 100644
  				taskIrcEnabled: !restrictToolNames && isIrcEnabled(settings, options.taskDepth ?? 0, isSubagentSession),
  				autoQaEnabled: !restrictToolNames && isAutoQaEnabled(settings),
  				ovnfs: ovnfsCommand(settings),
-@@ -5145,12 +5246,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5218,12 +5321,12 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				resultShaping: spotlightExperiment && toolNames.includes("read") ? SHAPE_RULE : undefined,
  				workspaceTree: workspaceTreePromise ?? emptyWorkspaceTree,
  				includeWorkspaceTree,
@@ -3995,7 +3987,7 @@ index 72916e75c0..684c2179e1 100644
  				includeModelInPrompt: cfgIncludeModelInPrompt.get(settings),
  				personality: agentKind === "sub" || options.printMode === true ? "none" : cfgPersonality.get(settings),
  				interactiveChrome: options.printMode !== true,
-@@ -5167,19 +5268,21 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5240,19 +5343,21 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			});
  
  			if (typeof options.systemPrompt !== "function") {
@@ -4019,7 +4011,7 @@ index 72916e75c0..684c2179e1 100644
  			};
  		};
  
-@@ -5357,7 +5460,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5430,7 +5535,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		}
  
  		setSessionActiveToolNames(initialToolNames);
@@ -4032,7 +4024,7 @@ index 72916e75c0..684c2179e1 100644
  			"buildSystemPrompt",
  			rebuildSystemPrompt,
  			initialToolNames,
-@@ -5474,8 +5581,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5552,8 +5661,14 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// conversation was sent, so the main loop and every advisor get their own.
  		// Only the main loop journals its reminders in the session.
  		const createTransformProviderContext = (journal?: DateCwdReminderJournal) => {
@@ -4047,8 +4039,8 @@ index 72916e75c0..684c2179e1 100644
 +				}
  				// First, so the obfuscator also redacts secrets a description read off an image.
  				let transformed = await imageDescriptions.transform(context, transformModel, signal);
- 				transformed = obfuscateProviderContext(secrets.obfuscator, transformed);
-@@ -5511,6 +5624,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				// Before the obfuscator, so it also redacts the source paths the dropped recordings' notes name.
+@@ -5598,6 +5713,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				// Keep per-request volatility out of the system prompt: the date/cwd
  				// reminder rides on the first user turn so open-weight providers keep
  				// their tool-schema prefix cache (#7404).
@@ -4056,7 +4048,7 @@ index 72916e75c0..684c2179e1 100644
  				return dateCwdReminder.transform(
  					transformed,
  					formatLocalCalendarDate(),
-@@ -5528,7 +5642,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5615,7 +5731,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			await extensionRunner.emitAfterProviderResponse(response, model, signal);
  		};
  
@@ -4065,7 +4057,7 @@ index 72916e75c0..684c2179e1 100644
  			toolContextStore.setUIContext(uiContext, hasUI);
  		};
  
-@@ -5839,7 +5953,17 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5971,7 +6087,17 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				const obfuscator = secrets.obfuscator;
  				if (obfuscator?.obfuscates()) {
  					const safe = maskAssistantMessage(obfuscator, message);
@@ -4084,14 +4076,29 @@ index 72916e75c0..684c2179e1 100644
  				}
  			},
  			// Recovery only fires on turns without tool calls and appends a new one,
-@@ -6249,6 +6373,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
- 			convertToLlm: convertToLlmFinal,
+@@ -6391,6 +6517,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			rebuildSystemPrompt,
+ 			modelInstructions: selectModelInstructions,
  			systemPromptSources,
 +			systemPromptSelection,
  			getToolCommandEntries: () => (toolSession.toolCommands ? toolCommandEntries(toolSession.toolCommands) : []),
  			toolCommands: toolSession.toolCommands,
  			presentationPinnedToolNames,
+diff --git a/packages/coding-agent/src/secrets/detect.ts b/packages/coding-agent/src/secrets/detect.ts
+index 689001a0f4..fa4661644b 100644
+--- a/packages/coding-agent/src/secrets/detect.ts
++++ b/packages/coding-agent/src/secrets/detect.ts
+@@ -25,7 +25,9 @@ const PATTERNS = CREDENTIAL_PATTERNS.map(pattern => ({
+ 	name: pattern.name,
+ 	regex: new RegExp(pattern.source, `${pattern.flags ?? ""}g`),
+ }));
+-const URL_PASSWORD_RE = new RegExp(CONNECTION_URL_PASSWORD_RE.source.slice(1), "dgi");
++// Try each run of scheme characters once, not every suffix of a long identifier.
++// Skip leading digits and punctuation so the first letter can still begin a URL.
++const URL_PASSWORD_RE = new RegExp(`(?<![a-z0-9+.-])[0-9+.-]*${CONNECTION_URL_PASSWORD_RE.source.slice(1)}`, "dgi");
+ const PLACEHOLDER_RE = /^\$\$[\s\S]*\$\$$/;
+ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ const NON_SECRET_TOKEN_RE = /^(?:@s:|[a-z][a-z0-9+.-]*:\/\/|\.{1,2}\/|~\/|[a-z]:[\\/]|[a-z_]\w*=(?=[^=]))/i;
 diff --git a/packages/coding-agent/src/secrets/id.ts b/packages/coding-agent/src/secrets/id.ts
 index 5895757d93..da0f5bcdde 100644
 --- a/packages/coding-agent/src/secrets/id.ts
@@ -4129,7 +4136,7 @@ index c92e0f810e..9c4b99cb4c 100644
  /** Environment variable name fragments that indicate secret values. */
  export const SECRET_ENV_PATTERNS = /(?:KEY|SECRET|TOKEN|PASSWORD|PASS|AUTH|CREDENTIAL|PRIVATE|OAUTH)(?:_|$)/i;
 diff --git a/packages/coding-agent/src/session/session-tools.ts b/packages/coding-agent/src/session/session-tools.ts
-index 6cd70bc217..48254a4bd1 100644
+index b22978269e..eac8a58484 100644
 --- a/packages/coding-agent/src/session/session-tools.ts
 +++ b/packages/coding-agent/src/session/session-tools.ts
 @@ -64,7 +64,7 @@ import skillNoticePrompt from "../prompts/system/skill-notice.md" with { type: "
@@ -4141,7 +4148,7 @@ index 6cd70bc217..48254a4bd1 100644
  import { isMCPToolName, normalizeToolNames, presentationOrder } from "../tools/builtin-names";
  import {
  	type ApprovalMode,
-@@ -216,6 +216,8 @@ export type SystemPromptRebuilder = (
+@@ -217,6 +217,8 @@ export type SystemPromptRebuilder = (
  	tools: Map<string, AgentTool>,
  	toolCommands: ToolCommandState | undefined,
  	hiddenSkillNames: ReadonlySet<string> | undefined,
@@ -4150,15 +4157,15 @@ index 6cd70bc217..48254a4bd1 100644
  ) => Promise<BuildSystemPromptResult>;
  
  /** Session-local skill visibility retained across a warm park/revive. */
-@@ -273,6 +275,7 @@ interface SessionToolsOptions {
+@@ -276,6 +278,7 @@ interface SessionToolsOptions {
  	systemPromptSources?: SystemPromptSources;
  	/** The head a resumed transcript was last sent with, kept while its cache may still be warm. */
  	restoredHead?: PersistedHead;
 +	systemPromptSelection?: SystemPromptSelection;
  	skills?: Skill[];
- 	initialSkillVisibility?: SkillVisibilitySnapshot;
- 	explicitSkills?: Skill[];
-@@ -718,6 +721,7 @@ export class SessionTools {
+ 	/**
+ 	 * Whether this session republishes its skills as the process-wide list; false for a session that binds no process
+@@ -726,6 +729,7 @@ export class SessionTools {
  	#runtimeSelectedToolNames: ReadonlySet<string> | undefined;
  	#baseSystemPrompt: string[];
  	#systemPromptSources: SystemPromptSources | undefined;
@@ -4166,15 +4173,15 @@ index 6cd70bc217..48254a4bd1 100644
  	/**
  	 * Per-turn system prompt returned by a `before_agent_start` extension hook
  	 * ("replace the system prompt for this turn"). While set, base-prompt
-@@ -847,6 +851,7 @@ export class SessionTools {
+@@ -858,6 +862,7 @@ export class SessionTools {
  		this.#setActiveToolNames = options.setActiveToolNames;
  		this.#baseSystemPrompt = options.baseSystemPrompt;
  		this.#systemPromptSources = options.systemPromptSources;
 +		this.#systemPromptSelection = options.systemPromptSelection;
  		this.#skills = options.skills ?? [];
+ 		this.#publishesSkills = options.publishesSkills !== false;
  		this.#promptSkills = this.#skills;
- 		this.#hiddenSkillNames = options.initialSkillVisibility?.hiddenNames ?? NO_HIDDEN_SKILLS;
-@@ -935,6 +940,25 @@ export class SessionTools {
+@@ -952,6 +957,25 @@ export class SessionTools {
  		return this.#systemPromptSources;
  	}
  
@@ -4200,7 +4207,7 @@ index 6cd70bc217..48254a4bd1 100644
  	/**
  	 * Pushes `base` to the agent as the effective system prompt, unless an active
  	 * per-turn {@link #turnSystemPromptOverride} takes precedence. Every base
-@@ -2100,6 +2124,7 @@ export class SessionTools {
+@@ -2130,6 +2154,7 @@ export class SessionTools {
  			const { built } = rendered;
  			this.#baseSystemPrompt = built.systemPrompt;
  			this.#systemPromptSources = built.sources;
@@ -4354,7 +4361,7 @@ index 4e124e86b2..538bcc471c 100644
  	return STT_MODELS.some(model => model.key === value);
  }
 diff --git a/packages/coding-agent/src/stt/stt-controller.ts b/packages/coding-agent/src/stt/stt-controller.ts
-index e3cd05082f..d615a3f163 100644
+index 23238fe35e..a8575db333 100644
 --- a/packages/coding-agent/src/stt/stt-controller.ts
 +++ b/packages/coding-agent/src/stt/stt-controller.ts
 @@ -6,12 +6,12 @@ import type { ModelBrowserRegistry } from "../modes/view-model/overlays/model-br
@@ -4372,7 +4379,7 @@ index e3cd05082f..d615a3f163 100644
 +import { evaluateSubmitTrigger, type SttSubmitTrigger } from "./submit-trigger";
  import { encodePcm16Wav, floatToPcm16, rmsLevel } from "./wav";
  
- import { cfgSttLanguage, cfgSttSubmitTrigger } from "./settings";
+ import { cfgSttEnabled, cfgSttLanguage, cfgSttSubmitTrigger } from "./settings";
 @@ -29,6 +29,10 @@ export interface SttCallbacks {
  	onLevel?(level: number): void;
  	/** Keep this capture as a draft, without interpreting submit commands. */
@@ -4429,8 +4436,19 @@ index e3cd05082f..d615a3f163 100644
 +	configuration?: SttCaptureConfiguration;
  }
  
- /** Coordinates native microphone capture with streaming local or buffered cloud transcription. */
-@@ -86,6 +124,7 @@ export class STTController {
+ /** First `modelRoles.dictation` candidate; offline mode keeps only the session provider's models. */
+@@ -77,8 +115,8 @@ function resolveDictationCandidate(
+ 	sessionProvider: string | undefined,
+ ): RoleChainCandidate | undefined {
+ 	const pool = roleCandidatePool("dictation", settings, registry);
+-	return resolveRoleChain("dictation", settings, pool).find(
+-		candidate => !cfgOffline.get(settings) || candidate.model.provider === sessionProvider,
++	return resolveRoleChain("dictation", settings, pool).find(candidate =>
++		sttProviderAllowed(settings, candidate.model, sessionProvider),
+ 	);
+ }
+ 
+@@ -111,6 +149,7 @@ export class STTController {
  	readonly #registry: SttRegistry | undefined;
  	readonly #getSessionId: (() => string) | undefined;
  	readonly #getSessionProvider: (() => string | undefined) | undefined;
@@ -4438,7 +4456,7 @@ index e3cd05082f..d615a3f163 100644
  
  	// Live streaming capture.
  	#stream: SttStreamHandle | null = null;
-@@ -117,12 +156,14 @@ export class STTController {
+@@ -142,12 +181,14 @@ export class STTController {
  			this.#registry = dependencies?.registry;
  			this.#getSessionId = dependencies?.getSessionId;
  			this.#getSessionProvider = dependencies?.getSessionProvider;
@@ -4453,7 +4471,7 @@ index e3cd05082f..d615a3f163 100644
  		}
  	}
  
-@@ -179,10 +220,16 @@ export class STTController {
+@@ -204,6 +245,12 @@ export class STTController {
  	}
  
  	#resolveCandidate(): RoleChainCandidate | undefined {
@@ -4464,15 +4482,9 @@ index e3cd05082f..d615a3f163 100644
 +				: undefined;
 +		}
  		if (!this.#registry) return undefined;
- 		const pool = roleCandidatePool("dictation", this.#settings, this.#registry);
--		return resolveRoleChain("dictation", this.#settings, pool).find(
--			candidate => !cfgOffline.get(this.#settings) || candidate.model.provider === this.#getSessionProvider?.(),
-+		return resolveRoleChain("dictation", this.#settings, pool).find(candidate =>
-+			sttProviderAllowed(this.#settings, candidate.model, this.#getSessionProvider?.()),
- 		);
+ 		return resolveDictationCandidate(this.#settings, this.#registry, this.#getSessionProvider?.());
  	}
- 
-@@ -200,10 +247,10 @@ export class STTController {
+@@ -222,10 +269,10 @@ export class STTController {
  			// models can still warm in the background while recording.
  			const spec = resolveSttModelSpec(modelKey);
  			const online = spec.engine === "sherpa" && spec.mode === "online";
@@ -4485,7 +4497,7 @@ index e3cd05082f..d615a3f163 100644
  			}
  			this.#resolvedModelKey = modelKey;
  			return modelKey;
-@@ -291,7 +338,7 @@ export class STTController {
+@@ -313,7 +360,7 @@ export class STTController {
  			modelKey = await this.#ensureDeps(options, startModelKey, signal);
  			if (!modelKey || signal.aborted) return;
  		}
@@ -4494,7 +4506,7 @@ index e3cd05082f..d615a3f163 100644
  			options.showWarning("Dictation is unavailable: the active session provider changed in offline mode.");
  			return;
  		}
-@@ -390,12 +437,13 @@ export class STTController {
+@@ -412,12 +459,13 @@ export class STTController {
  		await this.#settleTranscript(
  			options,
  			"cloud",
@@ -4512,7 +4524,7 @@ index e3cd05082f..d615a3f163 100644
  					model,
  					{
  						audio: encodePcm16Wav(this.#cloudAudio),
-@@ -408,7 +456,8 @@ export class STTController {
+@@ -430,7 +478,8 @@ export class STTController {
  						apiKey: registry.resolver(model, this.#getSessionId?.()),
  						signal: abort.signal,
  					},
@@ -4522,7 +4534,7 @@ index e3cd05082f..d615a3f163 100644
  			},
  			() => this.#cleanupCloud(),
  		);
-@@ -472,7 +521,8 @@ export class STTController {
+@@ -494,7 +543,8 @@ export class STTController {
  		modelKey: SttModelKey,
  		signal: AbortSignal,
  	): Promise<void> {
@@ -4532,7 +4544,7 @@ index e3cd05082f..d615a3f163 100644
  		this.#streamEditor = editor;
  		this.#streamCallbacks = options;
  		this.#streamCommitted = false;
-@@ -603,8 +653,9 @@ export class STTController {
+@@ -625,8 +675,9 @@ export class STTController {
  		}
  
  		if (!options.manualSubmit && this.#streamCommitted && !failed && this.#streamEditor) {
@@ -4646,10 +4658,10 @@ index 376d043e5f..c3fecbe869 100644
  		serialization: "advanced",
  		windowsHide: true,
 diff --git a/packages/coding-agent/src/system-prompt.ts b/packages/coding-agent/src/system-prompt.ts
-index 7b28d3aebd..8056f7e0f7 100644
+index 99b11ed5aa..25f01d0d8e 100644
 --- a/packages/coding-agent/src/system-prompt.ts
 +++ b/packages/coding-agent/src/system-prompt.ts
-@@ -646,10 +646,27 @@ export interface BuildSystemPromptOptions {
+@@ -652,10 +652,27 @@ export interface BuildSystemPromptOptions {
  	subagent?: boolean;
  }
  
@@ -4677,7 +4689,7 @@ index 7b28d3aebd..8056f7e0f7 100644
  	/** Context files and skills located in `systemPrompt`; absent for prompts not built from templates. */
  	sources?: SystemPromptSources;
  	/**
-@@ -783,10 +800,25 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
+@@ -790,10 +807,25 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
  	} = options;
  	const inlineToolDescriptors = providedInlineToolDescriptors ?? false;
  	const resolvedCwd = cwd ?? getProjectDir();
@@ -4703,7 +4715,7 @@ index 7b28d3aebd..8056f7e0f7 100644
  	if (resolvedSystemPromptTemplate !== undefined && hasExplicitCustomPrompt) {
  		throw new Error("systemPromptTemplate cannot be combined with a literal custom system prompt");
  	}
-@@ -795,8 +827,10 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
+@@ -802,8 +834,10 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
  		if (override?.kind === "template" && override.content !== undefined) {
  			resolvedSystemPromptTemplate = override.content;
  			templateFile = override.path;
@@ -4714,7 +4726,7 @@ index 7b28d3aebd..8056f7e0f7 100644
  		}
  	}
  	const hasDiscoveredTemplate =
-@@ -805,28 +839,36 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
+@@ -812,28 +846,36 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
  		if (hasDiscoveredTemplate) {
  			logger.warn("Ignoring empty discovered system prompt template; using the bundled prompt");
  			resolvedSystemPromptTemplate = undefined;
@@ -4759,15 +4771,15 @@ index 7b28d3aebd..8056f7e0f7 100644
  			logger.warn("systemPromptTemplates template not found; using the bundled prompt", {
  				model,
  				path: templateFile,
-@@ -1196,6 +1238,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
+@@ -1214,6 +1256,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
  			error: String(error),
  		});
  		resolvedSystemPromptTemplate = undefined;
 +		selection = { ...selection, source: "bundled", fallback: "invalid" };
- 		rendered = prompt.renderTracked(systemPromptTemplate, data, sourceItems);
+ 		rendered = renderBase(systemPromptTemplate);
  	}
  	const systemPrompt = [rendered.text];
-@@ -1230,6 +1273,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
+@@ -1249,6 +1292,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
  			: undefined;
  	return {
  		systemPrompt,
@@ -4823,7 +4835,7 @@ index 6722727f56..26f6c51866 100644
  			json: JSON.stringify(data, null, 2),
  			// A note keeps its line breaks, its later lines indented under its list item.
 diff --git a/packages/coding-agent/src/tools/bash-interactive.ts b/packages/coding-agent/src/tools/bash-interactive.ts
-index 9bdee55c65..a09bc599d3 100644
+index c3ac31df8c..3a1426e4f0 100644
 --- a/packages/coding-agent/src/tools/bash-interactive.ts
 +++ b/packages/coding-agent/src/tools/bash-interactive.ts
 @@ -30,7 +30,7 @@ export interface BashInteractiveResult extends OutputSummary {
@@ -4992,24 +5004,17 @@ index 24002b1d59..10c5755112 100644
 +	return pty && $env.PI_NO_PTY !== "1" && ctx?.hasUI === true && ctx.ui?.ptyMode === "headless";
  }
 diff --git a/packages/coding-agent/src/tools/bash.ts b/packages/coding-agent/src/tools/bash.ts
-index ffc0ca3f63..16fbcf230c 100644
+index 9a91b50db0..910ca667ff 100644
 --- a/packages/coding-agent/src/tools/bash.ts
 +++ b/packages/coding-agent/src/tools/bash.ts
-@@ -85,13 +85,19 @@ import { quotePosixArgument } from "../utils/shell-quote";
+@@ -78,12 +78,12 @@ import { quotePosixArgument } from "../utils/shell-quote";
  import type { ToolSession } from ".";
  import { owningSessionId } from "./session-id";
  import { canToolAllowAvoidPrompt, truncateForPrompt } from "./approval";
--import { type BashInteractiveResult, runInteractiveBashPty } from "./bash-interactive";
-+import {
-+	type BashInteractiveResult,
-+	type HeadlessPtyControl,
-+	type HeadlessPtyState,
-+	headlessPtyRunner,
-+	runInteractiveBashPty,
-+} from "./bash-interactive";
+-import type { BashInteractiveResult } from "./bash-interactive";
++import type { BashInteractiveResult, HeadlessPtyControl, HeadlessPtyState } from "./bash-interactive";
  import type { ShellTrace } from "@oh-my-pi/pi-wire";
  import { applyPatchShellInput } from "./bash-apply-patch";
- import { hostCommandUrls, urlBacking } from "./bash-host-urls";
  import { bashInterception } from "./bash-interceptor";
  import { rewriteGitWorktreeAdd } from "./bash-worktree-rewrite";
 -import { canUseInteractiveBashPty } from "./bash-pty-selection";
@@ -5017,7 +5022,7 @@ index ffc0ca3f63..16fbcf230c 100644
  import { invalidateGithubCacheForBashCommand, invalidateGithubCacheForBashResult } from "./gh-cache-invalidation";
  import { serviceLogs, startService, type ServiceReady } from "../launch/services";
  import { O2CTL_COMMAND, o2ctlNamespaces, shellCommandsWithO2ctl } from "../o2ctl";
-@@ -566,6 +572,7 @@ const bashSchemaBase = type({
+@@ -528,6 +528,7 @@ const bashSchemaBase = type({
  const bashSchemaWithService = bashSchemaBase.merge({
  	"name?": SERVICE_NAME,
  	"ready?": SERVICE_READY,
@@ -5025,7 +5030,7 @@ index ffc0ca3f63..16fbcf230c 100644
  });
  
  // Without an interactive UI a finite command's `pty` can only fall back, so those sessions are not
-@@ -578,6 +585,7 @@ export interface BashToolInput {
+@@ -540,6 +541,7 @@ export interface BashToolInput {
  	command: string;
  	timeout?: number;
  	name?: string;
@@ -5033,7 +5038,7 @@ index ffc0ca3f63..16fbcf230c 100644
  	ready?: ServiceReady;
  	/** Report matching output lines after promotion, or while a named service runs. */
  	notify?: string;
-@@ -1363,7 +1371,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1289,7 +1291,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  	 * leading a terminal of its own, so its programs own that terminal.
  	 */
  	async #runOnTerminal(
@@ -5042,7 +5047,7 @@ index ffc0ca3f63..16fbcf230c 100644
  		run: {
  			command: string;
  			/** Host directory the process starts in. */
-@@ -1377,6 +1385,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1303,6 +1305,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  			sanitizeOutput?: (text: string) => string;
  			/** `urlmap` commands for the session's URL paths ({@link shellMounts}). */
  			mounts: string;
@@ -5052,16 +5057,19 @@ index ffc0ca3f63..16fbcf230c 100644
  		},
  	): Promise<BashInteractiveResult> {
  		const seed = await this.#sessionSeed(run.sessionId, run.hostCwd, run.signal);
-@@ -1386,7 +1397,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1312,9 +1317,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  		const board: { entry?: BoardEntry } = {};
  		try {
  			if (source !== undefined) await fs.promises.writeFile(source, script, { mode: 0o600 });
+-			// Intentional latency boundary: keeps the PTY console UI overlay graph out of bash.ts & sdk.ts.
+-			const { runInteractiveBashPty } = await import("./bash-interactive");
 -			return await runInteractiveBashPty(ui, {
++			const { runInteractiveBashPty, headlessPtyRunner } = await import("./bash-interactive");
 +			const options = {
  				command: run.sanitizeOutput?.(run.command) ?? run.command,
  				...shellProcessCommand({ command: run.command, source, cwd: run.urlCwd }),
  				cwd: run.hostCwd,
-@@ -1395,7 +1406,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1323,7 +1327,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  				signal: run.signal,
  				allocateArtifact: this.session.allocateOutputArtifact,
  				sanitizeOutput: run.sanitizeOutput,
@@ -5070,7 +5078,7 @@ index ffc0ca3f63..16fbcf230c 100644
  					board.entry = registerOnBoard({
  						kind: "external",
  						scope: { kind: "session", id: run.sessionId || `process-${process.pid}` },
-@@ -1404,6 +1415,15 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1332,6 +1336,15 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  						pid,
  					});
  				},
@@ -5086,7 +5094,7 @@ index ffc0ca3f63..16fbcf230c 100644
  			});
  		} finally {
  			// Resolves only after the pty program exited.
-@@ -2008,6 +2028,97 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1945,6 +1958,97 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  		};
  	}
  
@@ -5184,7 +5192,7 @@ index ffc0ca3f63..16fbcf230c 100644
  	async execute(
  		toolCallId: string,
  		input: BashToolInput,
-@@ -2040,6 +2151,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1977,6 +2081,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  			command: rawCommand,
  			timeout: rawTimeout,
  			name: rawName,
@@ -5192,7 +5200,7 @@ index ffc0ca3f63..16fbcf230c 100644
  			ready: rawReady,
  			notify: rawNotify,
  			pty,
-@@ -2228,6 +2340,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -2165,6 +2270,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  				this.session,
  				{
  					name,
@@ -5200,11 +5208,11 @@ index ffc0ca3f63..16fbcf230c 100644
  					command,
  					cwd: commandCwd,
  					pty: pty ?? true,
-@@ -2291,6 +2404,26 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
- 			pendingNotices.push(formatTimeoutClampNotice(requestedTimeoutSec, timeoutSec));
+@@ -2228,6 +2334,26 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+ 			pendingNotices.push(formatTimeoutClampNotice(rawTimeout, timeoutSec));
  		}
  
-+		if (headlessPtyRunner && canUseHeadlessBashPty(pty === true, ctx)) {
++		if (canUseHeadlessBashPty(pty === true, ctx) && (await import("./bash-interactive")).headlessPtyRunner) {
 +			const jobId = this.#startHeadlessPtyJob({
 +				command,
 +				commandCwd,
@@ -5219,14 +5227,14 @@ index ffc0ca3f63..16fbcf230c 100644
 +				onUpdate,
 +			});
 +			return this.#buildBackgroundStartResult(jobId, "", timeoutSec, {
-+				requestedTimeoutSec,
++				requestedTimeoutSec: rawTimeout,
 +				notices: pendingNotices,
 +			});
 +		}
 +
- 		// A client-bridge terminal provides a live terminal card in the editor.
- 		// A line naming a tool command stays on the embedded shell, the only one that has them.
- 		const clientBridge = this.session.getClientBridge?.();
+ 		// A secret can straddle two chunks, so a redacted run shows only its sanitized result.
+ 		const liveOutput = sanitizeOutput ? undefined : this.session.getClientBridge?.()?.openToolOutput?.(toolCallId);
+ 
 diff --git a/packages/coding-agent/src/tools/browser/actions.ts b/packages/coding-agent/src/tools/browser/actions.ts
 index 3302afa186..d1ba81b422 100644
 --- a/packages/coding-agent/src/tools/browser/actions.ts
@@ -5569,10 +5577,10 @@ index 72d5f55495..f1526826ec 100644
  	// A discovered CDP PID is borrowed, not ours to kill on close or abort.
  	const { subprocess, cdpUrl } = handle;
 diff --git a/packages/coding-agent/src/tools/browser/relay/bridge.ts b/packages/coding-agent/src/tools/browser/relay/bridge.ts
-index 08824bae90..dd878c0a5a 100644
+index a8cfb0d00c..7239e99dd3 100644
 --- a/packages/coding-agent/src/tools/browser/relay/bridge.ts
 +++ b/packages/coding-agent/src/tools/browser/relay/bridge.ts
-@@ -241,6 +241,8 @@ function parseTargetId(targetId: string): { key: string; kind: "tab" | "page" }
+@@ -248,6 +248,8 @@ function parseTargetId(targetId: string): { key: string; kind: "tab" | "page" }
  }
  
  class TabState {
@@ -5581,7 +5589,7 @@ index 08824bae90..dd878c0a5a 100644
  	/** Assigned in the constructor body from the owning instance. */
  	readonly tabKey: string;
  	url: string;
-@@ -335,6 +337,8 @@ class TabState {
+@@ -342,6 +344,8 @@ class TabState {
  		snap: TabSnapshot,
  	) {
  		this.tabKey = tabKeyOf(extCode, tabId);
@@ -5590,7 +5598,7 @@ index 08824bae90..dd878c0a5a 100644
  		this.url = snap.url;
  		this.title = snap.title;
  		this.active = snap.active;
-@@ -352,6 +356,8 @@ class TabState {
+@@ -359,6 +363,8 @@ class TabState {
  	}
  
  	update(snap: TabSnapshot): void {
@@ -5599,7 +5607,7 @@ index 08824bae90..dd878c0a5a 100644
  		this.status = snap.status;
  		this.url = snap.url;
  		this.title = snap.title;
-@@ -760,6 +766,8 @@ export class RelayBridge {
+@@ -783,6 +789,8 @@ export class RelayBridge {
  				url: tab.url,
  				active: String(tab.active),
  				discarded: String(tab.discarded),
@@ -5702,6 +5710,56 @@ index 4d9bbb5f27..f3af321f1c 100644
 +	await writeFileAtomically(targetFile, `${JSON.stringify(targetDocument, null, 3)}\n`);
 +	return removed;
 +}
+diff --git a/packages/coding-agent/src/tools/browser/relay/installs.ts b/packages/coding-agent/src/tools/browser/relay/installs.ts
+index 8eda6ff3bf..9150a70e45 100644
+--- a/packages/coding-agent/src/tools/browser/relay/installs.ts
++++ b/packages/coding-agent/src/tools/browser/relay/installs.ts
+@@ -20,7 +20,11 @@ import {
+ import { discoverRelayEndpoints } from "./discovery";
+ import { embeddedRelayExtensionBuild } from "./embedded-extension";
+ import { isSourceCheckout } from "../../../cli/managed-install";
+-import { refreshRelayNativeHost, relayLauncherHeldByAnother } from "./native-host-manifest";
++import {
++	refreshRelayNativeHost,
++	relayLauncherHeldByAnother,
++	type RelayNativeHostOptions,
++} from "./native-host-manifest";
+ import { isOlderOmpVersion, type PanelInstall, RELAY_RECHECK_PATH } from "./protocol";
+ 
+ /** Managed extension directory and the last asset version omp wrote there. */
+@@ -226,6 +230,8 @@ export async function installRelayExtension(dir: string, options: RelayInstallLo
+ /** Install sync modes: explicit replacement, version-change backstop, or older-relay protection. */
+ export interface RelayInstallSyncOptions extends RelayInstallLocations {
+ 	mode?: "explicit" | "startup" | "relay";
++	/** Keep a scoped install and its native launcher on the same host. */
++	nativeHost?: RelayNativeHostOptions;
+ }
+ 
+ /** Brings one install folder up to this omp's assets; returns whether the registry row changed. */
+@@ -288,7 +294,7 @@ export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}):
+ 			try {
+ 				const failures = await refreshRelayNativeHost(
+ 					registry.installs.map(row => extensionIdForPath(row.dir)),
+-					{ dir: path.dirname(registryFile) },
++					options.nativeHost ?? { dir: path.dirname(registryFile) },
+ 				);
+ 				// A browser location the user cannot write does not heal between startups: it is reported once per
+ 				// omp build, not retried on each start. `omp browser-relay sync` always retries it.
+@@ -300,7 +306,13 @@ export async function syncRelayInstalls(options: RelayInstallSyncOptions = {}):
+ 					results.push({ dir: manifest, status: "failed", error: errorMessage(error) });
+ 				}
+ 			} catch (error) {
+-				logger.warn("browser relay native host refresh failed", { error: String(error) });
++				if (options.nativeHost)
++					results.push({
++						dir: options.nativeHost.dir ?? path.dirname(registryFile),
++						status: "failed",
++						error: errorMessage(error),
++					});
++				else logger.warn("browser relay native host refresh failed", { error: String(error) });
+ 			}
+ 		}
+ 		if (changed) await saveRegistry(registryFile, registry);
 diff --git a/packages/coding-agent/src/tools/browser/relay/kind.ts b/packages/coding-agent/src/tools/browser/relay/kind.ts
 index b4ba0e1aeb..a345d03d0e 100644
 --- a/packages/coding-agent/src/tools/browser/relay/kind.ts
@@ -5728,10 +5786,19 @@ index b4ba0e1aeb..a345d03d0e 100644
  
  /** Whether `cdpUrl` names this machine; a browser behind any other endpoint may be on another OS. */
 diff --git a/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts b/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts
-index b200de2f52..2021758728 100644
+index b5130c8b8c..d61d5f52ba 100644
 --- a/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts
 +++ b/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts
-@@ -82,7 +82,11 @@ function manifestPaths(platform: NodeJS.Platform, options: RelayNativeHostOption
+@@ -47,7 +47,7 @@ function pickLauncherEnv(env: Record<string, string | undefined>): LauncherEnv {
+ 	return picked;
+ }
+ 
+-/** The variables a launcher written by {@link launcherText} exports. */
++/** The variables a launcher written by {@link relayNativeHostLauncherText} exports. */
+ function parseLauncherEnv(script: string, platform: NodeJS.Platform): LauncherEnv {
+ 	const values: Record<string, string> = {};
+ 	if (platform === "win32") {
+@@ -83,7 +83,11 @@ function manifestPaths(platform: NodeJS.Platform, options: RelayNativeHostOption
  	}).map(browser => path.join(browser.dir, "NativeMessagingHosts", file));
  }
  
@@ -5744,8 +5811,17 @@ index b200de2f52..2021758728 100644
  	const argv = [...command, "browser-relay", "native-host"];
  	const vars = LAUNCHER_ENV.flatMap(name => {
  		const value = env[name];
-@@ -98,6 +102,15 @@ function launcherText(platform: NodeJS.Platform, command: readonly string[], env
+@@ -99,7 +103,7 @@ function launcherText(platform: NodeJS.Platform, command: readonly string[], env
  	return `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${sets}${line}\r\nexit /b %errorlevel%\r\n`;
+ }
+ 
+-/** The omp command a launcher written by {@link launcherText} starts. */
++/** The omp command a launcher written by {@link relayNativeHostLauncherText} starts. */
+ function parseLauncherCommand(script: string, platform: NodeJS.Platform): string[] {
+ 	const line = script.split(/\r?\n/).find(text => text.includes("native-host")) ?? "";
+ 	const argv =
+@@ -132,6 +136,15 @@ export async function relayLauncherHeldByAnother(
+ 	return present.every(Boolean);
  }
  
 +/** Check the installed command while retaining the environment pinned by its installer. */
@@ -5760,7 +5836,7 @@ index b200de2f52..2021758728 100644
  /**
   * Write the launcher exporting `options.env`'s {@link LAUNCHER_ENV} values. With `keepEnv`, values already in the
   * launcher survive unless `options.env` sets them: a startup refresh may run from an omp without the user's profile.
-@@ -116,7 +129,7 @@ async function writeLauncher(
+@@ -150,7 +163,7 @@ async function writeLauncher(
  		});
  	const current = pickLauncherEnv(options.env ?? process.env);
  	const env = keepEnv && prior !== null ? { ...parseLauncherEnv(prior, platform), ...current } : current;
@@ -5770,7 +5846,7 @@ index b200de2f52..2021758728 100644
  }
  
 diff --git a/packages/coding-agent/src/tools/browser/relay/protocol.ts b/packages/coding-agent/src/tools/browser/relay/protocol.ts
-index 1634ac13d4..c03f3e8a31 100644
+index 014702e4fc..1de87b9bdc 100644
 --- a/packages/coding-agent/src/tools/browser/relay/protocol.ts
 +++ b/packages/coding-agent/src/tools/browser/relay/protocol.ts
 @@ -5,6 +5,8 @@
@@ -5783,7 +5859,7 @@ index 1634ac13d4..c03f3e8a31 100644
  	url: string;
  	title: string;
 diff --git a/packages/coding-agent/src/tools/browser/relay/server.ts b/packages/coding-agent/src/tools/browser/relay/server.ts
-index 88ab636679..c43bb4fe21 100644
+index 9925073d2c..bf7ced7153 100644
 --- a/packages/coding-agent/src/tools/browser/relay/server.ts
 +++ b/packages/coding-agent/src/tools/browser/relay/server.ts
 @@ -19,6 +19,7 @@ export interface RelayServerOptions {
@@ -5821,7 +5897,7 @@ index 88ab636679..c43bb4fe21 100644
  			const origin = req.headers.get("origin");
  			if (path === "/cdp" || (path === "/ext" && !opts.chatOnly)) {
  				const ext = path === "/ext";
-@@ -122,7 +125,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
+@@ -127,7 +130,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
  				if (srv.upgrade(req, { data })) return undefined;
  				return new Response("websocket upgrade required", { status: 426 });
  			}
@@ -5830,7 +5906,7 @@ index 88ab636679..c43bb4fe21 100644
  				if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
  				// Like `/cdp`: browsers send Origin, the omp CLI does not; a web page must not trigger reloads or restarts.
  				if (origin) return new Response("Forbidden", { status: 403 });
-@@ -139,7 +142,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
+@@ -144,7 +147,7 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
  			if (req.method !== "GET") return new Response("Method not allowed", { status: 405 });
  			if (path === "/json/version") {
  				if (bridge.ready)
@@ -5839,7 +5915,7 @@ index 88ab636679..c43bb4fe21 100644
  				const unavailable = {
  					ompRelayVersion: VERSION,
  					ompRelayInstance: instance,
-@@ -162,8 +165,39 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
+@@ -167,8 +170,39 @@ export function startRelayServer(opts: RelayServerOptions): RelayServer {
  			},
  			message(ws: RelayWebSocket, message: string | Buffer): void {
  				const text = typeof message === "string" ? message : new TextDecoder().decode(message);
@@ -5908,17 +5984,18 @@ index d435924d8b..2f07d35e1e 100644
  		return { kind: "connected", cdpUrl: app.replace(/\/+$/, "") };
  	}
 diff --git a/packages/coding-agent/src/tools/browser/tab-protocol.ts b/packages/coding-agent/src/tools/browser/tab-protocol.ts
-index 969c1c037c..01e35baa65 100644
+index 5b5bb73ec4..4b953d36db 100644
 --- a/packages/coding-agent/src/tools/browser/tab-protocol.ts
 +++ b/packages/coding-agent/src/tools/browser/tab-protocol.ts
-@@ -1,5 +1,6 @@
+@@ -1,6 +1,7 @@
  import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
  import type { ImageTokenization } from "@oh-my-pi/pi-catalog/compat/image-tokenization";
+ import type { CursorAppearance } from "../cursor-appearance";
 +import type { WebMcpListOptions, WebMcpInvokeOptions, WebMcpEventsOptions } from "./webmcp";
  import { ToolError } from "../tool-errors";
  import type { Viewport } from "puppeteer-core";
  import type { FrontTabSource, NativeTabWindow } from "./native-windows";
-@@ -83,6 +84,7 @@ export type AttachPage =
+@@ -89,6 +90,7 @@ export type AttachPage =
  
  /** omp created the payload's page: closing the tab closes the page. */
  export function ownsPage(payload: WorkerInitPayload): boolean {
@@ -5926,7 +6003,7 @@ index 969c1c037c..01e35baa65 100644
  	return payload.mode === "headless" || payload.page.kind !== "borrowed";
  }
  
-@@ -139,6 +141,7 @@ export type WorkerInitPayload =
+@@ -145,6 +147,7 @@ export type WorkerInitPayload =
  	  })
  	| (WorkerInitCommon & {
  			mode: "attach";
@@ -5934,7 +6011,7 @@ index 969c1c037c..01e35baa65 100644
  			page: AttachPage;
  			/**
  			 * Post-timeout recycle: before adopting the page, dismiss any open JS dialog and
-@@ -166,9 +169,24 @@ export type WorkerInitPayload =
+@@ -172,9 +175,24 @@ export type WorkerInitPayload =
  /** Result of one host tool requested by browser-run JavaScript. */
  export type ToolReply = { ok: true; value: unknown } | { ok: false; error: RunErrorPayload };
  
@@ -5960,7 +6037,7 @@ index 969c1c037c..01e35baa65 100644
  	| { type: "abort"; id: string; expectedCleanup?: boolean }
  	| { type: "tool-reply"; id: string; reply: ToolReply }
  	/** `keepPage` leaves a page omp created open in its browser; only the worker's hold on it goes. */
-@@ -186,6 +204,7 @@ export interface ReadyInfo {
+@@ -192,6 +210,7 @@ export interface ReadyInfo {
  }
  
  export interface RunResultOk {
@@ -5969,7 +6046,7 @@ index 969c1c037c..01e35baa65 100644
  	returnValue: unknown;
  	screenshots: ScreenshotResult[];
 diff --git a/packages/coding-agent/src/tools/browser/tab-supervisor.ts b/packages/coding-agent/src/tools/browser/tab-supervisor.ts
-index a1f8582dfd..1cbb758e4b 100644
+index df28eea792..e242eb52dc 100644
 --- a/packages/coding-agent/src/tools/browser/tab-supervisor.ts
 +++ b/packages/coding-agent/src/tools/browser/tab-supervisor.ts
 @@ -1,3 +1,4 @@
@@ -5977,7 +6054,7 @@ index a1f8582dfd..1cbb758e4b 100644
  import {
  	errorMessage,
  	getProjectDir,
-@@ -222,6 +223,16 @@ export interface WebKitTabSession extends TabSessionBase<WebKitBrowserHandle> {
+@@ -224,6 +225,16 @@ export interface WebKitTabSession extends TabSessionBase<WebKitBrowserHandle> {
  
  export type TabSession = WorkerTabSession | CmuxTabSession | TernTabSession | WebKitTabSession;
  
@@ -5994,7 +6071,7 @@ index a1f8582dfd..1cbb758e4b 100644
  export interface AcquireTabOptions {
  	url?: string;
  	waitUntil?: "load" | "domcontentloaded" | "networkidle0" | "networkidle2";
-@@ -249,6 +260,8 @@ export interface AcquireTabOptions {
+@@ -251,6 +262,8 @@ export interface AcquireTabOptions {
  	userAgent?: string;
  	/** Ignore invalid HTTPS certificates for this page. */
  	insecure?: boolean;
@@ -6003,7 +6080,7 @@ index a1f8582dfd..1cbb758e4b 100644
  	/**
  	 * Whether the tab should have a window, for a browser that can give or take
  	 * one while the tab lives (omp's WebKit host). Omitted leaves a reused tab
-@@ -288,6 +301,8 @@ export interface AcquireTabResult {
+@@ -290,6 +303,8 @@ export interface AcquireTabResult {
  
  /** Input for {@link runInTab}: either arbitrary JS `code` or an allowlisted helper `callChain`. */
  export type RunInTabOptions = {
@@ -6012,7 +6089,7 @@ index a1f8582dfd..1cbb758e4b 100644
  	timeoutMs: number;
  	signal?: AbortSignal;
  	session: ToolSession;
-@@ -301,6 +316,7 @@ export type RunInTabOptions = {
+@@ -303,6 +318,7 @@ export type RunInTabOptions = {
  } & ({ code: string; callChain?: undefined } | { callChain: readonly TabCallStep[]; code?: undefined });
  
  export interface ReleaseTabOptions {
@@ -6020,7 +6097,7 @@ index a1f8582dfd..1cbb758e4b 100644
  	kill?: boolean;
  	/** Leave a page omp opened open in its browser and let go of it, instead of closing it. */
  	keepPage?: boolean;
-@@ -695,6 +711,7 @@ async function acquireTabImpl(
+@@ -697,6 +713,7 @@ async function acquireTabImpl(
  	const reattaching = awaitWorkerRecovery(name, opts, "Browser tab open aborted");
  	if (reattaching) await reattaching;
  	const existing = tabs.get(name);
@@ -6028,7 +6105,7 @@ index a1f8582dfd..1cbb758e4b 100644
  	if (existing) {
  		claimTabName(existing, opts, "reuse");
  		if (existing.backend === "webkit" && existing.ternTab.rendererFailure) {
-@@ -756,6 +773,7 @@ async function acquireTabImpl(
+@@ -758,6 +775,7 @@ async function acquireTabImpl(
  				if (tabs.get(name) !== existing || existing.state !== "alive") {
  					return await acquireTabImpl(name, browser, { ...opts, deadlineStartMs: startedAt });
  				}
@@ -6036,7 +6113,7 @@ index a1f8582dfd..1cbb758e4b 100644
  				// The creator may opt out later: an explicit `persist` on
  				// reuse by the owning session updates the tab (omitted
  				// leaves it). Reuse by any other session never changes it.
-@@ -1320,12 +1338,16 @@ async function acquireWebKitTab(
+@@ -1322,12 +1340,16 @@ async function acquireWebKitTab(
  		}
  		const info = await ternTab.readyInfo();
  		if (opts.signal?.aborted) throw new ToolAbortError("Browser tab open aborted");
@@ -6053,7 +6130,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		return { tab, created: true };
  	} catch (error) {
  		await ternTab.close({ timeoutMs: DEFAULT_TAB_CLOSE_TIMEOUT_MS }).catch(() => undefined);
-@@ -1395,6 +1417,8 @@ export async function runInTab(name: string, opts: RunInTabOptions): Promise<Run
+@@ -1397,6 +1419,8 @@ export async function runInTab(name: string, opts: RunInTabOptions): Promise<Run
  			}
  		: {
  				code: opts.code,
@@ -6062,7 +6139,7 @@ index a1f8582dfd..1cbb758e4b 100644
  				timeoutMs: opts.timeoutMs,
  				signal: opts.signal,
  				session: opts.session,
-@@ -1426,6 +1450,8 @@ export async function runInTab(name: string, opts: RunInTabOptions): Promise<Run
+@@ -1435,6 +1459,8 @@ export async function runInTab(name: string, opts: RunInTabOptions): Promise<Run
  }
  
  type RunTabOptions = {
@@ -6071,7 +6148,7 @@ index a1f8582dfd..1cbb758e4b 100644
  	timeoutMs: number;
  	signal?: AbortSignal;
  	session?: ToolSession;
-@@ -1507,12 +1533,14 @@ async function runInTabWithSnapshot(
+@@ -1516,12 +1542,14 @@ async function runInTabWithSnapshot(
  		}
  		throw new ToolError(`Tab ${JSON.stringify(name)} is busy: ${reason}`);
  	}
@@ -6088,7 +6165,7 @@ index a1f8582dfd..1cbb758e4b 100644
  	// A retry after a detach gets only what is left of this call's budget, not a fresh one.
  	const startedAt = performance.now();
  	const id = Snowflake.next();
-@@ -1576,7 +1604,8 @@ async function dispatchRun(
+@@ -1585,7 +1613,8 @@ async function dispatchRun(
  	// Resume a settle-frozen page before driving it — frozen rAF/timers would
  	// otherwise hang the execution below. A refused resume fails the run
  	// here with an actionable error instead of stalling to timeout.
@@ -6098,7 +6175,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		throw new ToolError(`Tab ${JSON.stringify(name)} is frozen and could not be resumed. Close and reopen it.`);
  	}
  	// An abort that landed during the resume roundtrip must not dispatch:
-@@ -1668,6 +1697,8 @@ async function dispatchRun(
+@@ -1677,6 +1706,8 @@ async function dispatchRun(
  				id,
  				name,
  				code,
@@ -6107,7 +6184,7 @@ index a1f8582dfd..1cbb758e4b 100644
  				timeoutMs: opts.timeoutMs,
  				session: snapshot,
  			});
-@@ -2066,6 +2097,7 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
+@@ -2075,6 +2106,7 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
  	if (tab.backend === "tern" || tab.backend === "webkit") {
  		// Its runtime would otherwise keep any run ownership of this process's realm a hung run left behind.
  		tab.ternTab.discardRuntime();
@@ -6115,7 +6192,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		let closeError: unknown;
  		if (wasAlive) {
  			try {
-@@ -2125,9 +2157,12 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
+@@ -2134,9 +2166,12 @@ async function releaseTabInner(tab: TabSession, name: string, opts: ReleaseTabOp
  	// Close a live tab's owned page by id as well, which confirms it is gone: a worker's own
  	// close can fail and still report `closed` (its CDP socket broke), and the relay retracts a
  	// target whose debugger the user dismissed, so the worker cannot close it at all. A dead
@@ -6131,7 +6208,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		try {
  			// `false` is "not confirmed closed" (the CDP session could not be
  			// created, or `Target.getTargets` failed) — the same unconfirmed
-@@ -2293,6 +2328,26 @@ async function findTargetForTab(tab: WorkerTabSession): Promise<Target | undefin
+@@ -2302,6 +2337,26 @@ async function findTargetForTab(tab: WorkerTabSession): Promise<Target | undefin
  	return undefined;
  }
  
@@ -6158,7 +6235,7 @@ index a1f8582dfd..1cbb758e4b 100644
  /**
   * Set a tab's web lifecycle state through a supervisor-owned CDP session —
   * no worker-protocol change needed; CDP allows multiple sessions per target.
-@@ -2434,6 +2489,7 @@ export async function freezeTabsForOwner(ownerId: string): Promise<number> {
+@@ -2443,6 +2498,7 @@ export async function freezeTabsForOwner(ownerId: string): Promise<number> {
  	let count = 0;
  	for (const tab of tabs.values()) {
  		if (tab.ownerSessionId !== ownerId) continue;
@@ -6166,7 +6243,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		if (await setTabFrozen(tab, true).catch(() => false)) count++;
  	}
  	return count;
-@@ -2448,6 +2504,7 @@ export function isIdleCloseCandidate(tab: TabSession, ownerId: string, nowMs: nu
+@@ -2457,6 +2513,7 @@ export function isIdleCloseCandidate(tab: TabSession, ownerId: string, nowMs: nu
  	return (
  		tab.ownerSessionId === ownerId &&
  		isIdleManaged(tab) &&
@@ -6174,7 +6251,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		tab.pending.size === 0 &&
  		nowMs - tab.lastActivityAt >= idleMs
  	);
-@@ -2679,6 +2736,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
+@@ -2688,6 +2745,7 @@ async function buildInitPayload(browser: PuppeteerBrowserHandle, opts: AcquireTa
  	}
  	return {
  		mode: "attach",
@@ -6182,7 +6259,7 @@ index a1f8582dfd..1cbb758e4b 100644
  		browserWSEndpoint:
  			page.kind === "create" ? browserWSEndpoint : adoptEndpoint(browserWSEndpoint, browser, page.targetId),
  		safeDir,
-@@ -3256,6 +3314,7 @@ async function closeOrphanTarget(tab: WorkerTabSession, budgetMs: number): Promi
+@@ -3265,6 +3323,7 @@ async function closeOrphanTarget(tab: WorkerTabSession, budgetMs: number): Promi
  function closeAbandonedWorkerPage(browser: PuppeteerBrowserHandle, worker: WorkerHandle): void {
  	const targetId = workerPageTargets.get(worker);
  	workerPageTargets.delete(worker);
@@ -6191,10 +6268,10 @@ index a1f8582dfd..1cbb758e4b 100644
  	// The close outlives its caller, and every caller here may go on to release
  	// the last browser reference — `closeTargetById` yields before it looks the
 diff --git a/packages/coding-agent/src/tools/browser/tab-worker.ts b/packages/coding-agent/src/tools/browser/tab-worker.ts
-index 4ae3932239..ec97ff0e86 100644
+index 1e140326c5..d98587314c 100644
 --- a/packages/coding-agent/src/tools/browser/tab-worker.ts
 +++ b/packages/coding-agent/src/tools/browser/tab-worker.ts
-@@ -2372,6 +2372,13 @@ export class WorkerCore {
+@@ -2433,6 +2433,13 @@ export class WorkerCore {
  				relay: this.#relay,
  				notice: text => this.#notice(text),
  			});
@@ -6208,7 +6285,7 @@ index 4ae3932239..ec97ff0e86 100644
  			await this.#downloads.start(payload.downloadsPath);
  			const baseUserAgent = await this.#page.evaluate(() => navigator.userAgent);
  			this.#emulation = new BrowserEmulationController(
-@@ -2422,8 +2429,14 @@ export class WorkerCore {
+@@ -2484,8 +2491,14 @@ export class WorkerCore {
  			if (payload.mode === "headless" && page && !page.isClosed()) {
  				await page.close().catch(() => undefined);
  			}
@@ -6224,8 +6301,8 @@ index 4ae3932239..ec97ff0e86 100644
 +			) {
  				await page.close().catch(() => undefined);
  			}
- 			this.#transport.send({ type: "init-failed", error: errorPayload(error) });
-@@ -2612,12 +2625,41 @@ export class WorkerCore {
+ 			// After a close the supervisor waits only for `closed`; a stopped core sends nothing more.
+@@ -2676,12 +2689,41 @@ export class WorkerCore {
  			});
  			return;
  		}
@@ -6267,7 +6344,7 @@ index 4ae3932239..ec97ff0e86 100644
  		const runErrorStartSeq = this.#consoleCapture.nextSequence;
  		const floatingFailure = Promise.withResolvers<never>();
  		const active: ActiveRun = {
-@@ -2650,96 +2692,115 @@ export class WorkerCore {
+@@ -2715,96 +2757,115 @@ export class WorkerCore {
  			runPage = createRunPageScope(this.#requirePage(), () => this.#requireNetwork().restoreInterception());
  			const browser = this.#requireBrowser();
  			const tabApi = this.#createTabApi(msg.name, msg.timeoutMs, signal, msg.session, output, screenshots, active);
@@ -6469,7 +6546,7 @@ index 4ae3932239..ec97ff0e86 100644
  			}
  		} catch (error) {
  			failure = { error };
-@@ -2828,6 +2889,7 @@ export class WorkerCore {
+@@ -2893,6 +2954,7 @@ export class WorkerCore {
  				id: msg.id,
  				ok: true,
  				payload: {
@@ -6811,7 +6888,7 @@ index 4592648df8..98e690409d 100644
  		const child = this.#transport.child;
  		if (!child) return;
 diff --git a/packages/coding-agent/src/tools/computer.ts b/packages/coding-agent/src/tools/computer.ts
-index c3b5811a66..c35ef72f17 100644
+index deb66391a4..122159eb42 100644
 --- a/packages/coding-agent/src/tools/computer.ts
 +++ b/packages/coding-agent/src/tools/computer.ts
 @@ -15,6 +15,7 @@ import { type ComputerCallStep, isReadOnlyComputerCall, renderComputerCall } fro
@@ -6822,7 +6899,7 @@ index c3b5811a66..c35ef72f17 100644
  	modelChoosesTakeover,
  	type RunErrorPayload,
  	screenStateNotice,
-@@ -408,12 +409,23 @@ async function runComputer(
+@@ -424,12 +425,23 @@ async function runComputer(
  	params: ComputerRunParams | ComputerCallParams,
  	context: EvalPreludeContext,
  ): Promise<AgentToolResult<unknown>> {
@@ -6836,7 +6913,7 @@ index c3b5811a66..c35ef72f17 100644
  	// Direct inspection calls run read-only so the desktop guard backs the read approval tier.
  	const readOnly = params.action === "call" ? isReadOnlyComputerCall(params.chain) : (params.read_only ?? false);
  	const timeoutSeconds = clampTimeout("computer", params.timeout, cfgToolsMaxTimeout.get(session.settings));
- 	const snapshot = buildComputerSnapshot(session, readOnly);
+ 	const snapshot = buildComputerSnapshot(session, controller, readOnly);
 +	if (getComputerObservationPort().has(sessionId, ownerId))
 +		snapshot.activity = {
 +			runId: crypto.randomUUID(),
@@ -6893,7 +6970,7 @@ index e498d45873..d4e69d8870 100644
  
  /**
 diff --git a/packages/coding-agent/src/tools/computer/protocol.ts b/packages/coding-agent/src/tools/computer/protocol.ts
-index d22c6217aa..1f795fbd6e 100644
+index e6d39b3955..000512b262 100644
 --- a/packages/coding-agent/src/tools/computer/protocol.ts
 +++ b/packages/coding-agent/src/tools/computer/protocol.ts
 @@ -1,5 +1,15 @@
@@ -6913,7 +6990,7 @@ index d22c6217aa..1f795fbd6e 100644
  import * as prompt from "@oh-my-pi/pi-utils/prompt";
  import escapeAfterCallMessage from "../../prompts/tools/computer-escape-after-call.md" with { type: "text" };
  import escapeRefusedMessage from "../../prompts/tools/computer-escape-refused.md" with { type: "text" };
-@@ -13,6 +23,185 @@ import screenStateTemplate from "../../prompts/tools/computer-screen-state.md" w
+@@ -14,6 +24,185 @@ import type { CursorAppearance } from "../cursor-appearance";
  
  export { COMPUTER_WORKER_ARG } from "../../cli/worker-selectors";
  
@@ -7099,7 +7176,7 @@ index d22c6217aa..1f795fbd6e 100644
  /** Frozen run settings transferred from the host session to the worker. */
  export interface ComputerSessionSnapshot {
  	cwd: string;
-@@ -32,6 +221,8 @@ export interface ComputerSessionSnapshot {
+@@ -35,6 +224,8 @@ export interface ComputerSessionSnapshot {
  	 * `release-display` rather than for the native grace period after its last request.
  	 */
  	displayTurn?: number;
@@ -7108,7 +7185,7 @@ index d22c6217aa..1f795fbd6e 100644
  }
  
  /**
-@@ -156,6 +347,14 @@ export function screenStateNotice(
+@@ -159,6 +350,14 @@ export function screenStateNotice(
  
  /** Screenshot or zoom emitted during one computer run, with its full input coordinate frame. */
  export interface ComputerScreenshot {
@@ -7123,19 +7200,20 @@ index d22c6217aa..1f795fbd6e 100644
  	path: string;
  	width: number;
  	height: number;
-@@ -188,8 +387,9 @@ export interface RunErrorPayload {
+@@ -191,9 +390,10 @@ export interface RunErrorPayload {
  
  /** Events emitted by the persistent computer worker. */
  export type ComputerWorkerOutbound =
 +	| { type: "activity"; event: ComputerLifecycleEvent }
  	| { type: "ready" }
+ 	| { type: "session-opened"; agentCursor: boolean }
 -	| { type: "control-revoked"; id: string }
 +	| { type: "control-revoked"; id: string; error?: RunErrorPayload }
  	| { type: "pong"; id: string }
  	| { type: "result"; id: string; ok: true; payload: ComputerRunOk }
  	| { type: "result"; id: string; ok: false; error: RunErrorPayload; output?: ComputerRunOk }
 diff --git a/packages/coding-agent/src/tools/computer/supervisor.ts b/packages/coding-agent/src/tools/computer/supervisor.ts
-index 19b1ab97fb..0cb5cb48a2 100644
+index 3d3123676d..3dc50964c0 100644
 --- a/packages/coding-agent/src/tools/computer/supervisor.ts
 +++ b/packages/coding-agent/src/tools/computer/supervisor.ts
 @@ -20,6 +20,8 @@ import {
@@ -7147,7 +7225,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  	type ComputerSessionSnapshot,
  	type ComputerWorkerInbound,
  	type ComputerWorkerOutbound,
-@@ -58,7 +60,13 @@ function consentPolicy(context: ApprovalContextSource, operation: ComputerConsen
+@@ -58,9 +60,15 @@ function consentPolicy(context: ApprovalContextSource, operation: ComputerConsen
  }
  
  /** Runs desktop scripts and owns their persistent worker session. */
@@ -7157,11 +7235,13 @@ index 19b1ab97fb..0cb5cb48a2 100644
 +}
 +
  export interface ComputerController {
+ 	/** Visibility is fixed when the native session opens, even if the next session's setting changes. */
+ 	readonly activeAgentCursor?: boolean;
 +	readonly running?: number;
  	run(
  		code: string,
  		timeoutMs: number,
-@@ -67,7 +75,7 @@ export interface ComputerController {
+@@ -69,7 +77,7 @@ export interface ComputerController {
  		context?: AgentToolContext,
  	): Promise<ComputerRunResult>;
  	/** Ends task control; normal completion may keep an already presented annotation. */
@@ -7170,7 +7250,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  	/** The owner's agent turn `turn` ended: let the display sleep now, keeping control, refs and the worker. */
  	releaseDisplay?(turn: number): void;
  	/**
-@@ -122,6 +130,7 @@ const NATIVE_ESCAPE_STOPS: ComputerEscapeStops = { read: desktopEscapeStops, for
+@@ -124,6 +132,7 @@ const NATIVE_ESCAPE_STOPS: ComputerEscapeStops = { read: desktopEscapeStops, for
  export type ComputerWorkerFactory = () => ComputerWorkerHandle;
  
  interface PendingRun {
@@ -7178,7 +7258,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  	resolve(value: ComputerRunResult): void;
  	reject(error: unknown): void;
  	signal?: AbortSignal;
-@@ -193,6 +202,9 @@ function errorFromPayload(payload: RunErrorPayload): Error {
+@@ -195,6 +204,9 @@ function errorFromPayload(payload: RunErrorPayload): Error {
  
  /** Supervises one lazy, crash-isolated computer worker per agent session. */
  export class ComputerSupervisor implements ComputerController {
@@ -7188,7 +7268,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  	readonly #session: ToolSession;
  	readonly #createWorker: ComputerWorkerFactory;
  	readonly #callSessionTool: ComputerSessionToolCaller;
-@@ -203,7 +215,8 @@ export class ComputerSupervisor implements ComputerController {
+@@ -210,7 +222,8 @@ export class ComputerSupervisor implements ComputerController {
  	#startResolve?: () => void;
  	#pendingCapabilities = new Map<string, PendingCapabilities>();
  	#pending = new Map<string, PendingRun>();
@@ -7198,7 +7278,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  	/**
  	 * Snapshots of runs waiting for the worker to start: a resume the worker gets before their `run` would find
  	 * nothing to hold, so it moves them to the turn that went on here.
-@@ -211,6 +224,7 @@ export class ComputerSupervisor implements ComputerController {
+@@ -218,6 +231,7 @@ export class ComputerSupervisor implements ComputerController {
  	readonly #startingRuns = new Set<ComputerSessionSnapshot>();
  	#nextId = 0;
  	#controlEpoch = 0;
@@ -7206,7 +7286,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  	readonly #escapeStops: ComputerEscapeStops;
  	/** Key the worker's native sessions count the user's Escape stops under. */
  	readonly #escapeKey = `computer-${Snowflake.next()}`;
-@@ -293,18 +307,27 @@ export class ComputerSupervisor implements ComputerController {
+@@ -300,18 +314,27 @@ export class ComputerSupervisor implements ComputerController {
  	): Promise<ComputerRunResult> {
  		this.#admit(signal);
  		const runContext = context ?? this.#session.getToolContext?.();
@@ -7238,7 +7318,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  		const session = { ...snapshot };
  		this.#startingRuns.add(session);
  		try {
-@@ -316,8 +339,12 @@ export class ComputerSupervisor implements ComputerController {
+@@ -323,8 +346,12 @@ export class ComputerSupervisor implements ComputerController {
  
  		const id = `computer-${++this.#nextId}`;
  		const { promise, resolve, reject } = Promise.withResolvers<ComputerRunResult>();
@@ -7252,7 +7332,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  		const abort = (): void => {
  			this.#safeSend({ type: "abort", id });
  			for (const controller of pending.toolCalls.values()) controller.abort(signal?.reason);
-@@ -337,6 +364,7 @@ export class ComputerSupervisor implements ComputerController {
+@@ -344,6 +371,7 @@ export class ComputerSupervisor implements ComputerController {
  				const own = error instanceof Error && !(error instanceof ToolAbortError) ? error.message : undefined;
  				throw new ToolError(own ? `${own}\n\n${ESCAPE_STOPPED_MESSAGE}` : ESCAPE_STOPPED_MESSAGE);
  			}
@@ -7260,7 +7340,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  			if (!this.#escapeStopped()) return result;
  			// The stop landed after the script finished, its input out: keep what it did, led by the user's stop.
  			const { error } = result;
-@@ -351,6 +379,13 @@ export class ComputerSupervisor implements ComputerController {
+@@ -358,6 +386,13 @@ export class ComputerSupervisor implements ComputerController {
  		} finally {
  			signal?.removeEventListener("abort", abort);
  			this.#pending.delete(id);
@@ -7274,9 +7354,9 @@ index 19b1ab97fb..0cb5cb48a2 100644
  		}
  	}
  
-@@ -390,10 +425,16 @@ export class ComputerSupervisor implements ComputerController {
- 				this.#startResolve = undefined;
- 				this.#startReject = undefined;
+@@ -400,10 +435,16 @@ export class ComputerSupervisor implements ComputerController {
+ 			case "session-opened":
+ 				this.#activeAgentCursor = message.agentCursor;
  				return;
 -			case "control-revoked":
 -				this.#revocations.get(message.id)?.();
@@ -7293,7 +7373,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  			case "result": {
  				const pending = this.#pending.get(message.id);
  				if (!pending) return;
-@@ -417,7 +458,9 @@ export class ComputerSupervisor implements ComputerController {
+@@ -427,7 +468,9 @@ export class ComputerSupervisor implements ComputerController {
  			case "control-request": {
  				const pending = this.#pending.get(message.runId);
  				if (pending)
@@ -7304,7 +7384,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  				return;
  			}
  			case "tool-call": {
-@@ -432,12 +475,14 @@ export class ComputerSupervisor implements ComputerController {
+@@ -442,12 +485,14 @@ export class ComputerSupervisor implements ComputerController {
  					this.#reply(message.id, { ok: false, error });
  					return;
  				}
@@ -7325,7 +7405,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  				);
  			}
  		}
-@@ -481,7 +526,7 @@ export class ComputerSupervisor implements ComputerController {
+@@ -491,7 +536,7 @@ export class ComputerSupervisor implements ComputerController {
  		let verdict: ControlVerdict;
  		if (!Object.hasOwn(confirmationTitles, message.operation) || policy === "deny") {
  			verdict = "denied";
@@ -7334,7 +7414,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  			verdict = "no-ui";
  		} else if (message.timeoutMs <= 0) {
  			// The run has no time left to wait in; a prompt would close before anyone could answer it.
-@@ -513,7 +558,12 @@ export class ComputerSupervisor implements ComputerController {
+@@ -523,7 +568,12 @@ export class ComputerSupervisor implements ComputerController {
  		return controller.signal.aborted || this.#pending.get(message.runId) !== pending ? "denied" : verdict;
  	}
  
@@ -7348,7 +7428,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  		this.#controlEpoch += 1;
  		for (const pending of this.#pending.values()) {
  			for (const controller of pending.toolCalls.values()) controller.abort(new ToolAbortError());
-@@ -521,12 +571,24 @@ export class ComputerSupervisor implements ComputerController {
+@@ -531,12 +581,24 @@ export class ComputerSupervisor implements ComputerController {
  		if (!this.#worker) return;
  		const id = `computer-revoke-${++this.#nextId}`;
  		const acknowledged = Promise.withResolvers<void>();
@@ -7375,7 +7455,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  		} finally {
  			this.#revocations.delete(id);
  		}
-@@ -594,9 +656,9 @@ export class ComputerSupervisor implements ComputerController {
+@@ -605,9 +667,9 @@ export class ComputerSupervisor implements ComputerController {
  		this.#pending.clear();
  		for (const pending of this.#pendingCapabilities.values()) pending.reject(reason);
  		this.#pendingCapabilities.clear();
@@ -7388,7 +7468,7 @@ index 19b1ab97fb..0cb5cb48a2 100644
  
  	async reset(): Promise<void> {
 diff --git a/packages/coding-agent/src/tools/computer/worker.ts b/packages/coding-agent/src/tools/computer/worker.ts
-index e2df2a9f39..9e54c9fdf7 100644
+index 22576dc453..09e2de38fc 100644
 --- a/packages/coding-agent/src/tools/computer/worker.ts
 +++ b/packages/coding-agent/src/tools/computer/worker.ts
 @@ -1,4 +1,5 @@
@@ -7406,7 +7486,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  	type ComputerRunOk,
  	type ComputerScreenshot,
  	type ComputerSessionSnapshot,
-@@ -163,6 +166,8 @@ export interface NativeDesktopSession
+@@ -165,6 +168,8 @@ export interface NativeDesktopSession
  	axClick(ref: string, opts?: PointerOptions | null): InputCall;
  	axType(ref: string, text: string, opts?: PointerOptions | null): TypeCall;
  	axKeyChord(ref: string, keys: string[], opts?: PointerOptions | null): InputCall;
@@ -7415,7 +7495,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  	close(): Promise<void>;
  }
  
-@@ -350,6 +355,7 @@ const controlAcquireKeys = ["reason"] satisfies Array<keyof ControlAcquireOption
+@@ -352,6 +357,7 @@ const controlAcquireKeys = ["reason"] satisfies Array<keyof ControlAcquireOption
  type PendingTool = { resolve(value: unknown): void; reject(reason?: unknown): void };
  interface ActiveRun {
  	id: string;
@@ -7423,7 +7503,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  	/** Escape stops the user acknowledged; any more stop the run. */
  	acknowledgedEscapeStops: number;
  	ac: AbortController;
-@@ -373,6 +379,8 @@ interface ComputerRunContext {
+@@ -375,6 +381,8 @@ interface ComputerRunContext {
  	canvasBases: Map<string, CanvasBinding>;
  	resources: ScopedResources;
  	screenshots: ComputerScreenshot[];
@@ -7432,7 +7512,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  }
  
  type RunContextAccessor = () => ComputerRunContext;
-@@ -1013,12 +1021,13 @@ async function captureScreenshot(
+@@ -1015,12 +1023,13 @@ async function captureScreenshot(
  	region?: CaptureRegion,
  ): Promise<ScreenshotResult> {
  	strictOptions(options, screenshotKeys, "screenshot");
@@ -7447,7 +7527,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  }
  
  /** A tree read's text, closed by the covered note when its window appeared fully covered around the read. */
-@@ -1030,11 +1039,10 @@ function treeText(snapshot: { text: string; covered?: boolean }): string {
+@@ -1032,11 +1041,10 @@ function treeText(snapshot: { text: string; covered?: boolean }): string {
  async function emitScreenshot(
  	context: ComputerRunContext,
  	frame: DesktopCapture,
@@ -7460,7 +7540,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  	const result: ScreenshotResult = {
  		path: destination,
  		width: frame.width,
-@@ -1055,13 +1063,29 @@ async function emitScreenshot(
+@@ -1057,13 +1065,29 @@ async function emitScreenshot(
  			context.observations.set(frame.target, { id: frame.observationId, owner: frame.observationOwner });
  		else context.observations.delete(frame.target);
  	}
@@ -7493,7 +7573,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  		const scaled = frame.width !== frame.sourceWidth || frame.height !== frame.sourceHeight;
  		const dimensions = `${frame.width}×${frame.height}${scaled ? ` (scaled from ${frame.sourceWidth}×${frame.sourceHeight})` : ""}`;
  		const coordinates = `coordinateWidth=${frame.coordinateWidth} coordinateHeight=${frame.coordinateHeight}`;
-@@ -2111,19 +2135,16 @@ class Win extends WindowAccess {
+@@ -2113,19 +2137,16 @@ class Win extends WindowAccess {
  
  	async observe(options?: ScreenshotOptions & AxOptions): Promise<ObservationResult> {
  		strictOptions(options, observeKeys, "observe");
@@ -7517,7 +7597,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  		return { ...screenshot, ax, nodeCount, truncated };
  	}
  
-@@ -2207,17 +2228,7 @@ export class ComputerWorkerCore {
+@@ -2213,17 +2234,7 @@ export class ComputerWorkerCore {
  				if (this.#active?.id === message.id) this.#active.ac.abort(new ToolAbortError());
  				return;
  			case "revoke-control":
@@ -7536,7 +7616,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  				return;
  			case "release-display":
  				this.#releasedTurn = Math.max(this.#releasedTurn, message.turn);
-@@ -2242,6 +2253,35 @@ export class ComputerWorkerCore {
+@@ -2248,6 +2259,35 @@ export class ComputerWorkerCore {
  		);
  	}
  
@@ -7572,7 +7652,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  	/** Returns the raw session; the desktop scope gets `#guarded`, which checks for the user's Escape on every access. */
  	async #ensureSession(snapshot: ComputerSessionSnapshot, escape: ComputerEscapeScope): Promise<NativeDesktopSession> {
  		if (this.#session) return this.#session;
-@@ -2292,6 +2332,7 @@ export class ComputerWorkerCore {
+@@ -2299,6 +2339,7 @@ export class ComputerWorkerCore {
  		const signal = AbortSignal.any([timeoutSignal, ac.signal, runAc.signal]);
  		const active: ActiveRun = {
  			id: message.id,
@@ -7580,7 +7660,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  			acknowledgedEscapeStops: message.escape.acknowledged,
  			ac,
  			signal,
-@@ -2332,6 +2373,14 @@ export class ComputerWorkerCore {
+@@ -2339,6 +2380,14 @@ export class ComputerWorkerCore {
  					reason,
  					deadline - Math.min(CONTROL_ANSWER_RESERVE_MS, message.timeoutMs / 4),
  				),
@@ -7595,7 +7675,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  		};
  		let returnValue: unknown;
  		let failure: { error: unknown } | undefined;
-@@ -2429,7 +2478,17 @@ export class ComputerWorkerCore {
+@@ -2438,7 +2487,17 @@ export class ComputerWorkerCore {
  			runAc.abort(ended);
  			for (const pending of active.pendingTools.values()) pending.reject(ended);
  			active.pendingTools.clear();
@@ -7613,7 +7693,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  		}
  		const partial = (): ComputerRunOk => ({ displays: output.finish(), screenshots, returnValue: undefined });
  		if (failure !== undefined) {
-@@ -2477,21 +2536,33 @@ export class ComputerWorkerCore {
+@@ -2486,21 +2545,33 @@ export class ComputerWorkerCore {
  				if (typeof value !== "function") return value;
  				return (...args: unknown[]): unknown => {
  					this.#checkEscape();
@@ -7662,7 +7742,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  				};
  			},
  		});
-@@ -2600,6 +2671,12 @@ export class ComputerWorkerCore {
+@@ -2609,6 +2680,12 @@ export class ComputerWorkerCore {
  			await this.#session.dismissCanvas();
  		}
  		const timeoutMs = Math.max(0, Math.floor(answerDeadline - performance.now()));
@@ -7675,7 +7755,7 @@ index e2df2a9f39..9e54c9fdf7 100644
  		const verdict = await this.#request(active, "computer-control", id => ({
  			type: "control-request",
  			id,
-@@ -2607,7 +2684,7 @@ export class ComputerWorkerCore {
+@@ -2616,7 +2693,7 @@ export class ComputerWorkerCore {
  			operation,
  			reason,
  			timeoutMs,
@@ -7763,7 +7843,7 @@ index f179cc39c6..2ba9124efb 100644
  	}
  
 diff --git a/packages/coding-agent/src/tools/details/eval.ts b/packages/coding-agent/src/tools/details/eval.ts
-index 539f937742..635f28a117 100644
+index 6bc788f789..353f70697d 100644
 --- a/packages/coding-agent/src/tools/details/eval.ts
 +++ b/packages/coding-agent/src/tools/details/eval.ts
 @@ -1,3 +1,4 @@
@@ -7788,8 +7868,8 @@ index 539f937742..635f28a117 100644
 +	actions?: GhRunWatchViewDetails;
  	cells?: EvalCellResult[];
  	images?: ImageContent[];
- 	/**
-@@ -104,6 +109,8 @@ export interface EvalToolDetails {
+ 	/** Still-running Bash jobs whose handles were returned to this cell, independent of display history. */
+@@ -106,6 +111,8 @@ export interface EvalToolDetails {
   * and the executors' display collectors so both coalesce identically.
   */
  export function statusEventKey(event: { op: string; [key: string]: unknown }): string | undefined {
@@ -7798,7 +7878,7 @@ index 539f937742..635f28a117 100644
  	if (
  		(event.op === "agent" || event.op === "judge_batch" || event.op === "mcp_progress") &&
  		typeof event.id === "string"
-@@ -154,7 +161,7 @@ export function recordStatusEvent(log: StatusEventLog, event: EvalStatusEvent):
+@@ -156,7 +163,7 @@ export function recordStatusEvent(log: StatusEventLog, event: EvalStatusEvent):
  	if (events.length <= MAX_STATUS_EVENTS) return;
  	const keep = events.findLastIndex(e => e.op === "todo" && e.committed === true);
  	const oldest = events.findIndex(
@@ -7808,17 +7888,17 @@ index 539f937742..635f28a117 100644
  	if (oldest < 0) return;
  	events.splice(oldest, 1);
 diff --git a/packages/coding-agent/src/tools/eval.ts b/packages/coding-agent/src/tools/eval.ts
-index 0f82baaccc..085b9d73b4 100644
+index 911ee27521..23db1b2d1f 100644
 --- a/packages/coding-agent/src/tools/eval.ts
 +++ b/packages/coding-agent/src/tools/eval.ts
 @@ -1,5 +1,6 @@
  import { type } from "@oh-my-pi/omptype";
  import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback } from "@oh-my-pi/pi-agent-core";
 +import type { GhRunWatchViewDetails } from "./details/github";
- import type { ImageContent, ToolExample } from "@oh-my-pi/pi-ai";
+ import type { ImageContent } from "@oh-my-pi/pi-ai";
  import { formatBackgroundNotice, formatExitCodeNotice, formatTimeoutClampNotice } from "./details/bash";
  import { replaceTabs, truncateToWidth } from "../utils/text-width";
-@@ -479,7 +480,10 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
+@@ -473,7 +474,10 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
  						(text, details) => {
  							latestText = text;
  							latestDetails = details;
@@ -7830,7 +7910,7 @@ index 0f82baaccc..085b9d73b4 100644
  							if (backgrounded) showJobFrame(text, details, "running");
  							else emitToolUpdate?.(text, details);
  						},
-@@ -592,6 +596,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
+@@ -588,6 +592,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
  		// Live output of the running cell: the last `liveChars` UTF-16 units of `tailBuffer`, sliced on emit.
  		let liveChars: number | undefined = 0;
  		let updateTimer: NodeJS.Timeout | undefined;
@@ -7838,15 +7918,15 @@ index 0f82baaccc..085b9d73b4 100644
  
  		const changes = new FileChanges();
  		/** Live snapshots copy the mutable parts; the final details hand them over. */
-@@ -604,6 +609,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
+@@ -600,6 +605,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
  						? { ...cellResult, statusEvents: cellResult.statusEvents && [...cellResult.statusEvents] }
  						: cellResult,
  				],
 +				actions,
  			};
- 			if (live && images.length > 0) details.images = images;
- 			if (notice) details.notice = notice;
-@@ -656,6 +662,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
+ 			if (backgroundJobIds) {
+ 				let backgroundJobs: { id: string; label: string }[] | undefined;
+@@ -662,6 +668,7 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
  					cwd: session.cwd,
  					sessionId: session.getEvalSessionId?.() ?? defaultEvalSessionId(session),
  					parentToolCallId: cell.toolCallId,
@@ -7854,9 +7934,9 @@ index 0f82baaccc..085b9d73b4 100644
  					sessionFile: session.getSessionFile?.() ?? undefined,
  					kernelOwnerId: session.getEvalKernelOwnerId?.() ?? undefined,
  					signal: AbortSignal.any(signals),
-@@ -673,7 +680,8 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
- 						if (event.op === "run" && typeof event.shellJobNotice === "string")
- 							shellNotices.push(event.shellJobNotice);
+@@ -686,7 +693,8 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
+ 							}
+ 						}
  						if (event.op === "log" && journal) journal.push(`${String(event.message ?? "")}\n`);
 -						recordStatusEvent(cellResult, resolveStatusEvent(event));
 +						if (event.op === "github_watch") actions = event.watch as GhRunWatchViewDetails;
@@ -7864,7 +7944,7 @@ index 0f82baaccc..085b9d73b4 100644
  						pushUpdate();
  					},
  				});
-@@ -712,7 +720,8 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
+@@ -725,7 +733,8 @@ export class EvalTool implements AgentTool<typeof evalSchema> {
  				} else if (output.type === "status") {
  					if (output.event.op === "log") loggedLines++;
  					// Kept on the cell only: a call-level copy doubled every persisted event.
@@ -7875,17 +7955,19 @@ index 0f82baaccc..085b9d73b4 100644
  			}
  
 diff --git a/packages/coding-agent/src/tools/html-form/data.ts b/packages/coding-agent/src/tools/html-form/data.ts
-index 67707a0c62..7786ae7f91 100644
+index 6de6fdc537..7786ae7f91 100644
 --- a/packages/coding-agent/src/tools/html-form/data.ts
 +++ b/packages/coding-agent/src/tools/html-form/data.ts
-@@ -1,5 +1,4 @@
+@@ -1,7 +1,4 @@
 -import type { ImageContent } from "@oh-my-pi/pi-ai";
--import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+-// A leaf import, not the pi-utils root: RPC hosts bundle this module for Node, and the
+-// root pulls in `bun:sqlite` and `bun:ffi`.
+-import { flattenLine } from "@oh-my-pi/pi-utils/format";
 +type ImageContent = { type: "image"; data: string; mimeType: string };
  import {
  	type ChoiceField,
  	type FormBlock,
-@@ -8,7 +7,12 @@ import {
+@@ -10,7 +7,12 @@ import {
  	type SwipeCard,
  	spansText,
  	type TextField,
@@ -7899,7 +7981,7 @@ index 67707a0c62..7786ae7f91 100644
  
  /**
   * Submitted value of one control: text, a number for `number`/`range` inputs, a group's checked values, or a
-@@ -88,7 +92,7 @@ export function choiceValue(
+@@ -90,7 +92,7 @@ export function choiceValue(
  	field: ChoiceField,
  	checked: ReadonlySet<number>,
  	other?: string,
@@ -7908,7 +7990,7 @@ index 67707a0c62..7786ae7f91 100644
  	const typed = field.other ? other?.trim() : undefined;
  	const values = field.options.flatMap((option, index) =>
  		checked.has(index) && !option.disabled ? [option.value] : [],
-@@ -98,7 +102,7 @@ export function choiceValue(
+@@ -100,7 +102,7 @@ export function choiceValue(
  }
  
  /** Value a text field contributes: a number for non-empty numeric `number`/`range` inputs, else the text. */
@@ -7918,10 +8000,10 @@ index 67707a0c62..7786ae7f91 100644
  		const number = Number(text);
  		if (Number.isFinite(number)) return number;
 diff --git a/packages/coding-agent/src/tools/html-form/parse.ts b/packages/coding-agent/src/tools/html-form/parse.ts
-index a2cc72e4eb..80889cfb5a 100644
+index bf9ec02beb..9f7af69a8e 100644
 --- a/packages/coding-agent/src/tools/html-form/parse.ts
 +++ b/packages/coding-agent/src/tools/html-form/parse.ts
-@@ -1,113 +1,20 @@
+@@ -1,116 +1,20 @@
  import { Comment, type Document, Element, type Node, parseHTML, Text } from "@oh-my-pi/pi-utils/dom";
  
 -/** Inline emphasis a span keeps from `<code>`, `<strong>`/`<b>`, `<em>`/`<i>` and `<mark>`. */
@@ -8004,8 +8086,11 @@ index a2cc72e4eb..80889cfb5a 100644
 -	| { kind: "table"; rows: FormSpan[][][]; headerRows: number }
 -	/** An `<img>`: `src` is an http(s) or `data:` URL, a `file:` URL or a local path (see `media.ts`). */
 -	| { kind: "image"; src: string; alt: string }
--	/** An inline `<svg>`, serialized whole. */
--	| { kind: "svg"; markup: string; alt: string }
+-	/**
+-	 * An inline `<svg>`, serialized whole; `last` when nothing follows it in the input, so a streamed prefix may
+-	 * still be writing it.
+-	 */
+-	| { kind: "svg"; markup: string; alt: string; last: boolean }
 -	/** A Mermaid diagram: `<pre class="mermaid">` or `<pre><code class="language-mermaid">`. */
 -	| { kind: "mermaid"; source: string }
 -	/**
@@ -8050,7 +8135,7 @@ index a2cc72e4eb..80889cfb5a 100644
  
  const SKIPPED: Record<string, true> = {
  	button: true,
-@@ -203,11 +110,6 @@ function normalizeSpans(spans: FormSpan[]): FormSpan[] {
+@@ -206,11 +110,6 @@ function normalizeSpans(spans: FormSpan[]): FormSpan[] {
  	return out.filter(span => span.text !== "");
  }
  
@@ -8076,10 +8161,10 @@ index b45f64fca4..4ca6f41dc9 100644
  	selectedModel: Model,
  	activeModel: Model | undefined,
 diff --git a/packages/coding-agent/src/tools/registry.ts b/packages/coding-agent/src/tools/registry.ts
-index 9c797d2257..c21cf2ce3c 100644
+index dbbbd669c9..c8437bb859 100644
 --- a/packages/coding-agent/src/tools/registry.ts
 +++ b/packages/coding-agent/src/tools/registry.ts
-@@ -370,6 +370,8 @@ export interface ToolSession {
+@@ -372,6 +372,8 @@ export interface ToolSession {
  	getEvalKernelOwnerId?: () => string | null;
  	/** Current enabled eval prelude definitions. */
  	getEvalPreludes?: () => readonly EvalPreludeDefinition[];
@@ -8126,10 +8211,10 @@ index 0ad0cd43d8..ea4b29fdc9 100644
  		["every step", ["connection reset", "timed out"], "connection reset"],
  		["some steps", [undefined, "connection reset", "timed out"], "2 of 3: connection reset"],
 diff --git a/packages/coding-agent/test/edit-tool-details.test.ts b/packages/coding-agent/test/edit-tool-details.test.ts
-index 808bd95a23..8124367ecb 100644
+index 3bb58fafd2..5bc9bdbbca 100644
 --- a/packages/coding-agent/test/edit-tool-details.test.ts
 +++ b/packages/coding-agent/test/edit-tool-details.test.ts
-@@ -40,6 +40,15 @@ describe("EditTool details", () => {
+@@ -57,6 +57,15 @@ describe("EditTool details", () => {
  		});
  		expect(result.isError).not.toBe(true);
  		expect(await Bun.file(target).text()).toBe(after);
@@ -8145,7 +8230,7 @@ index 808bd95a23..8124367ecb 100644
  	});
  
  	test("apply_patch moves a file before recreating its old path", async () => {
-@@ -88,7 +97,7 @@ describe("EditTool details", () => {
+@@ -105,7 +114,7 @@ describe("EditTool details", () => {
  		const session = makeSession(tempDir, { "edit.fuzzyThreshold": 0.8 });
  		const result = await new EditTool(session, "apply_patch").execute("wrong-context", { input });
  		expect(result.isError).toBe(true);
@@ -8154,7 +8239,7 @@ index 808bd95a23..8124367ecb 100644
  		expect(await Bun.file(path.join(tempDir, "fixture.py")).text()).toBe(before);
  		expect(await Bun.file(path.join(tempDir, "first.txt")).text()).toBe("before\n");
  	});
-@@ -180,7 +189,7 @@ describe("EditTool details", () => {
+@@ -197,7 +206,7 @@ describe("EditTool details", () => {
  			input: `[a.ts#${tag}]\nPUT 1-1:\n+A`,
  		});
  		expect(result.isError).toBe(true);
@@ -8214,10 +8299,10 @@ index 8ac6b0a709..cbc01e01b5 100644
  	else expect(cell.text).not.toContain("restarted; earlier state gone");
  }
 diff --git a/packages/coding-agent/test/extensions-runner.test.ts b/packages/coding-agent/test/extensions-runner.test.ts
-index 6deb64dca5..82d4ac2427 100644
+index 517c9f6c33..df92a992af 100644
 --- a/packages/coding-agent/test/extensions-runner.test.ts
 +++ b/packages/coding-agent/test/extensions-runner.test.ts
-@@ -1781,6 +1781,36 @@ describe("ExtensionRunner", () => {
+@@ -1782,6 +1782,36 @@ describe("ExtensionRunner", () => {
  			expect(order).toEqual(["preview_wait:call-preview", "preview_ready", "ui_select"]);
  		});
  
@@ -8291,7 +8376,7 @@ index 07f44a3b2b..a4320b5c26 100644
  		expect(events).toHaveLength(4);
  		expect(events.slice(1)).toEqual(
 diff --git a/packages/coding-agent/test/mcp-manager-initial-connection-cleanup.test.ts b/packages/coding-agent/test/mcp-manager-initial-connection-cleanup.test.ts
-index 6ed0b577b0..9a7107d8bc 100644
+index 6ed0b577b0..0c5b6629d6 100644
 --- a/packages/coding-agent/test/mcp-manager-initial-connection-cleanup.test.ts
 +++ b/packages/coding-agent/test/mcp-manager-initial-connection-cleanup.test.ts
 @@ -159,7 +159,7 @@ describe("MCPManager initial connection ownership", () => {
@@ -8321,6 +8406,24 @@ index 6ed0b577b0..9a7107d8bc 100644
  
  	it("stops a startup-timeout retry when that server is disconnected", async () => {
  		vi.useFakeTimers();
+@@ -257,14 +257,15 @@ describe("MCPManager initial connection ownership", () => {
+ 			event => {
+ 				if (event.type === "failed" && event.serverName === "dead") deadFailed.resolve();
+ 			},
+-			5_000,
++			// Keep the startup window open until the deliberately failing child exits on a cold Windows worker.
++			15_000,
+ 		);
+ 		await deadFailed.promise;
+ 		await manager.disconnectAll();
+ 		const result = await withTimeout(loading, 2_000, "startup window outlived disconnectAll");
+ 		expect([...result.errors.keys()]).toEqual(["dead"]);
+ 		expect(result.connectedServers).toEqual([]);
+-	}, 10_000);
++	}, 20_000);
+ 
+ 	it("stops a reconnect still resolving its credentials on disconnectAll without starting its handshake", async () => {
+ 		const manager = newManager();
 diff --git a/packages/coding-agent/test/skill-descriptions-xdg.test.ts b/packages/coding-agent/test/skill-descriptions-xdg.test.ts
 index 24bd3b5127..03ddc2e1a4 100644
 --- a/packages/coding-agent/test/skill-descriptions-xdg.test.ts
@@ -8591,18 +8694,18 @@ index 7d9866960e..eafb984521 100644
  
  describe("STTController submit trigger integration", () => {
 diff --git a/packages/coding-agent/test/system-prompt-template.test.ts b/packages/coding-agent/test/system-prompt-template.test.ts
-index a9e83da843..db314020b4 100644
+index b53b8939b9..35fd7de618 100644
 --- a/packages/coding-agent/test/system-prompt-template.test.ts
 +++ b/packages/coding-agent/test/system-prompt-template.test.ts
-@@ -12,6 +12,7 @@ import {
- } from "@oh-my-pi/pi-coding-agent/system-prompt";
- import { compileModelPatterns } from "@oh-my-pi/pi-coding-agent/utils/model-patterns";
+@@ -18,6 +18,7 @@ import {
+ 	resolveModelInstructions,
+ } from "@oh-my-pi/pi-coding-agent/session/model-instructions";
  import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, getAgentDir, logger, TempDir } from "@oh-my-pi/pi-utils";
 +import { reset as resetDiscovery } from "@oh-my-pi/pi-coding-agent/discovery";
  import { YAML } from "bun";
  import eagerTasksTemplate from "./fixtures/system-prompt-template/eager-tasks.md" with { type: "text" };
  import literalDataTemplate from "./fixtures/system-prompt-template/literal-data.md" with { type: "text" };
-@@ -272,6 +273,11 @@ describe("per-model system prompt template", () => {
+@@ -278,6 +279,11 @@ describe("per-model system prompt template", () => {
  			const templates = compile({ qwen: qwenPath, "openrouter/qwen": routerPath });
  			const result = await render(cwd, { model: "openrouter/qwen/qwen3", modelSystemPromptTemplates: templates });
  			expect(result.systemPrompt[0]).toBe("ROUTER TEMPLATE openrouter/qwen/qwen3");
@@ -8614,7 +8717,7 @@ index a9e83da843..db314020b4 100644
  		});
  	});
  
-@@ -284,6 +290,36 @@ describe("per-model system prompt template", () => {
+@@ -290,6 +296,36 @@ describe("per-model system prompt template", () => {
  				modelSystemPromptTemplates: compile({ claude: cwd }),
  			});
  			expect(result.text).toContain("PROJECT TEMPLATE");
@@ -8651,7 +8754,7 @@ index a9e83da843..db314020b4 100644
  		});
  	});
  
-@@ -303,16 +339,21 @@ describe("per-model system prompt template", () => {
+@@ -309,16 +345,21 @@ describe("per-model system prompt template", () => {
  			content: MALFORMED,
  			warning: "Ignoring invalid system prompt template file; using the bundled prompt",
  		},
@@ -8741,10 +8844,10 @@ index 4c1baede68..5d05b1d6c0 100644
  		// The profile's authenticators were made on the machine DEVICE names; Chrome reads its id from the host (empty
  		// on Linux), and macOS's encrypted hashes need the login keychain's Chrome Safe Storage key.
 diff --git a/packages/coding-agent/test/tools/browser-relay-server.test.ts b/packages/coding-agent/test/tools/browser-relay-server.test.ts
-index 6aaa6794e2..1bc0a7e0ab 100644
+index de5d2546d0..b44f1681ec 100644
 --- a/packages/coding-agent/test/tools/browser-relay-server.test.ts
 +++ b/packages/coding-agent/test/tools/browser-relay-server.test.ts
-@@ -68,9 +68,9 @@ function parseVersion(response: string): Record<string, string> {
+@@ -71,9 +71,9 @@ function parseVersion(response: string): Record<string, string> {
  	>;
  }
  
@@ -8756,7 +8859,7 @@ index 6aaa6794e2..1bc0a7e0ab 100644
  	ws.addEventListener(
  		"open",
  		() => {
-@@ -83,10 +83,10 @@ async function connectExtension(port: number): Promise<WebSocket> {
+@@ -86,10 +86,10 @@ async function connectExtension(port: number): Promise<WebSocket> {
  	return promise;
  }
  
@@ -8769,7 +8872,7 @@ index 6aaa6794e2..1bc0a7e0ab 100644
  		if (response.status === 200) return;
  	}
  	throw new Error("Relay discovery endpoint did not become ready");
-@@ -111,6 +111,39 @@ describe("browser relay discovery endpoint", () => {
+@@ -114,6 +114,39 @@ describe("browser relay discovery endpoint", () => {
  		return port;
  	}
  
@@ -8823,10 +8926,10 @@ index e7e3d10101..fdf3dc3002 100644
  
  	it("preserves an infinite wait's bounded timeout through the rendered browser call", async () => {
 diff --git a/packages/coding-agent/test/tools/gh.test.ts b/packages/coding-agent/test/tools/gh.test.ts
-index f4eefa1b7f..903b41ac9a 100644
+index 56bda11913..e8c346cf5f 100644
 --- a/packages/coding-agent/test/tools/gh.test.ts
 +++ b/packages/coding-agent/test/tools/gh.test.ts
-@@ -1795,6 +1795,16 @@ describe("github pr_update", () => {
+@@ -1798,6 +1798,16 @@ describe("github pr_update", () => {
  		expect(writes.some(argv => argv.includes("--undo"))).toBe(args.draft);
  	});
  
@@ -8844,7 +8947,7 @@ index f4eefa1b7f..903b41ac9a 100644
  		cachePr("acme/repo");
  		cachePr("other/repo");
 diff --git a/packages/natives/native/index.d.ts b/packages/natives/native/index.d.ts
-index 121c395196..408251cdbf 100644
+index 1b5d5810fc..e287b86f71 100644
 --- a/packages/natives/native/index.d.ts
 +++ b/packages/natives/native/index.d.ts
 @@ -162,6 +162,13 @@ export declare class DesktopSession {
@@ -8861,7 +8964,7 @@ index 121c395196..408251cdbf 100644
    /**
     * Asks the worker when it is idle, so permissions are read live. While
     * another operation holds the worker, answers from the snapshot of the
-@@ -2558,6 +2565,25 @@ export interface DesktopMenuItem {
+@@ -2637,6 +2644,25 @@ export interface DesktopMenuItem {
  export interface DesktopObservation {
    capture: DesktopCapture
    accessibility: AxSnapshot
@@ -8887,7 +8990,7 @@ index 121c395196..408251cdbf 100644
  }
  
  /** Window identity reviewed for a canvas basis or scoped observation. */
-@@ -2639,6 +2665,8 @@ export interface DesktopScreenState {
+@@ -2718,6 +2744,8 @@ export interface DesktopScreenState {
  }
  
  export interface DesktopSessionOptions {
@@ -8896,7 +8999,7 @@ index 121c395196..408251cdbf 100644
    display?: string
    /**
     * Sessions created with the same key share one physical-Escape stop
-@@ -6490,6 +6518,8 @@ export interface VcsCommitOptions {
+@@ -6600,6 +6628,8 @@ export interface VcsCommitOptions {
    indexPath?: string
    /** Fail with `HeadMoved` unless HEAD resolves to this revision. */
    expectedHead?: string

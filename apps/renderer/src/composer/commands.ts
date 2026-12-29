@@ -45,7 +45,6 @@ export type SlashNativeUi =
   | "session-move"
   | "local-handoff"
   | "request-debug"
-  | "wrapped"
   | "perf-diagnostics";
 
 export type SlashSelect = "run-now" | "complete-args" | "native-ui" | "chip";
@@ -83,6 +82,7 @@ export type StudioSlashCommand = {
 };
 
 export type SlashExecute =
+  | { readonly kind: "dose"; readonly recipe: string }
   | { readonly kind: "sampling-status"; readonly parameter: SamplingParameter }
   | { readonly kind: "native-ui"; readonly ui: SlashNativeUi }
   | { readonly kind: "typed"; readonly name: CommandName; readonly input: Record<string, unknown> }
@@ -155,8 +155,13 @@ function manifestMatchesStatic(entry: OperatorCommandManifestEntry, command: Stu
   return [command.name, ...command.aliases].some((name) => manifestNames.includes(normalizedSlashName(name)));
 }
 
+/** Older Runtimes can still advertise the retired builtin. Keep same-named project commands. */
+export function visibleManifestCommands(manifest: OperatorCommandManifest): OperatorCommandManifestEntry[] {
+  return manifest.commands.filter(entry => entry.source !== "builtin" || (entry.id !== "builtin.wrapped" && normalizedSlashName(entry.name) !== "wrapped"));
+}
+
 export function hasAvailableBuiltin(manifest: OperatorCommandManifest, command: StudioSlashCommand): boolean {
-  return manifest.commands.some(entry => entry.source === "builtin" && entry.availability === "available" && manifestMatchesStatic(entry, command));
+  return visibleManifestCommands(manifest).some(entry => entry.source === "builtin" && entry.availability === "available" && manifestMatchesStatic(entry, command));
 }
 
 function manifestGroup(source: CommandSource): SlashGroup {
@@ -199,7 +204,7 @@ function manifestDisabledReason(entry: OperatorCommandManifestEntry, metadata: S
 export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
   if (manifest === undefined) return visibleSlashCatalog(zh);
 
-  return manifest.commands.map((entry) => {
+  return visibleManifestCommands(manifest).map((entry) => {
     const rawMetadata = entry.argumentSchema?.editor === "annotations" ? ANNOTATE_COMMAND
       : BUILTIN_SLASH_CATALOG.find((command) => manifestMatchesStatic(entry, command));
     const metadata = rawMetadata ? localizeSlashCommand(rawMetadata, zh) : undefined;
@@ -218,7 +223,7 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
     return {
       name,
       aliases,
-      description: entry.description || metadata?.description || name,
+      description: metadata?.typed?.name === "models.doses.set" ? metadata.description : entry.description || metadata?.description || name,
       group: metadata?.group ?? manifestGroup(entry.source),
       allowArgs,
       ...(hint === undefined ? {} : { hint }),
@@ -239,7 +244,7 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
 
 const CHAT_SLASH_COMMANDS = new Set([
   "new", "clear", "compact", "btw", "delete", "drop", "export",
-  "model", "switch", "sampling", "fork", "branch", "rewind", "wrapped",
+  "model", "switch", "sampling", "dose", "fork", "branch", "rewind",
 ]);
 
 /** Project commands can share a name with a builtin, e.g. a skill named "model". */
@@ -286,6 +291,15 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("ultrafast", "Toggle Ultrafast service", "mode", { allowArgs: true, hint: "[on|off]", invokeId: "builtin.ultrafast" }),
   cmd("slow", "Toggle low-priority service", "mode", { allowArgs: true, hint: "[on|off]", invokeId: "builtin.slow" }),
   cmd("skillful", "List skills in the system prompt", "capability", { allowArgs: true, hint: "[on|off|status]", invokeId: "builtin.skillful" }),
+  cmd("text-tools", "Manage risky text tool calls for this model", "capability", {
+    allowArgs: true, hint: "[status|off|reset|on]", risk: "sensitive", select: "complete-args", invokeId: "builtin.text-tools",
+    subcommands: [
+      { name: "status", description: "Show this model’s effective permission" },
+      { name: "off", description: "Refuse text calls without asking again" },
+      { name: "reset", description: "Forget this model’s choice and inherit the user setting" },
+      { name: "on", description: "Danger: allow even injected calls across sessions" },
+    ],
+  }),
   cmd("extended-context", "Toggle extended context", "context", { allowArgs: true, hint: "[on|off|status]", invokeId: "builtin.extended-context" }),
   cmd("effort", "Choose reasoning effort", "model", { allowArgs: true, hint: "[level]", invokeId: "builtin.effort" }),
   cmd("modelpreset", "Manage model presets", "model", { allowArgs: true, hint: "[list|save|switch|delete|clear]", invokeId: "builtin.modelpreset" }),
@@ -352,6 +366,9 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("schedule", "Schedule a plain-text prompt for later", "session", {
     allowArgs: true, hint: "[<10m|09:00|reset> <prompt> | list | cancel <id|all>]", select: "complete-args", invokeId: "builtin.schedule", typed: { name: "session.schedule.list" },
     subcommands: [{ name: "list", description: "List pending scheduled prompts" }, { name: "cancel", description: "Cancel one or all scheduled prompts", usage: "<id|all>" }],
+  }),
+  cmd("dose", "Show or set neuron doses for this session and model", "model", {
+    allowArgs: true, hint: "[preset*scale | L43N1087+0.2 … | off]", invokeId: "builtin.dose", typed: { name: "models.doses.set" },
   }),
   cmd("sampling", "Session sampling overrides (does not change models.yml)", "model", { allowArgs: true, hint: "[temperature|top_p|top_k] [value|default]", ui: "model-picker", invokeId: "builtin.sampling", typed: { name: "session.sampling.get" } }),
   cmd("queue", "Queue to send after current turn", "session", {
@@ -516,7 +533,6 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   ANNOTATE_COMMAND,
   cmd("copy", "Copy from the conversation", "session", { allowArgs: true, hint: "[code|cmd|link|local]", ui: "conversation-copy" }),
   cmd("open", "Open the last link in the conversation", "session", { allowArgs: true, hint: "[link]", ui: "conversation-open" }),
-  cmd("wrapped", "Review your year in OMP", "help", { allowArgs: true, hint: "[year]", ui: "wrapped" }),
   cmd("perf", "Show recent performance samples", "help", { allowArgs: true, hint: "[days]", select: "native-ui", ui: "perf-diagnostics" }),
   cmd("debug", "Inspect the live model request", "help", { allowArgs: true, hint: "request", select: "native-ui", ui: "request-debug" }),
   cmd("secrets", "Remove a numbered session secret", "session", { allowArgs: true, hint: "rm #<n>", select: "complete-args", typed: { name: "secrets.session.remove" } }),
@@ -552,6 +568,9 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   ultrafast: { description: "切换 Ultrafast 加速" },
   slow: { description: "切换低优先级服务" },
   skillful: { description: "在系统提示中列出技能" },
+  "text-tools": { description: "管理当前模型的高风险文本工具调用", subcommands: {
+    status: "查看当前模型的实际权限", off: "拒绝文本调用，不再询问", reset: "忘记此模型的选择，恢复继承用户设置", on: "危险：所有会话都将允许，包括被注入的调用",
+  } },
   "extended-context": { description: "切换扩展上下文" },
   effort: { description: "选择推理强度", hint: "[档位]" },
   modelpreset: { description: "管理模型预设" },
@@ -560,7 +579,6 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   plan: { description: "切换 Plan 模式" },
   "plan-review": { description: "重新打开计划评审" },
   vibe: { description: "切换 Vibe 模式" },
-  wrapped: { description: "查看 OMP 年度回顾", hint: "[年份]" },
   precise: { description: "切换 Precise 精确模式" },
   goal: {
     description: "目标模式",
@@ -576,6 +594,7 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   "guided-goal": { description: "访谈后进入目标模式" },
   loop: { description: "循环重提下一条消息" },
   schedule: { description: "定时发送纯文本提示词", subcommands: { list: "查看待发送的定时提示词", cancel: "取消单条或全部定时提示词" } },
+  dose: { description: "查看或设置当前会话与模型的神经元剂量", hint: "[预设*倍率 | L43N1087+0.2 … | off]" },
   sampling: { description: "会话采样覆盖（不修改 models.yml）" },
   queue: { description: "排队到本轮结束后发送" },
   settings: { description: "打开设置" },
@@ -860,7 +879,7 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     }
     return { kind: "native-ui", ui: command.ui };
   }
-  if (command.ui === "wrapped" || command.ui === "annotations") return { kind: "native-ui", ui: command.ui };
+  if (command.ui === "annotations") return { kind: "native-ui", ui: command.ui };
   if (command.typed?.name === "session.prewalk.arm") {
     if (trimmed.toLowerCase() === "off") return { kind: "typed", name: "session.prewalk.disarm", input: {} };
     if (trimmed.toLowerCase() === "restart") return { kind: "typed", name: "session.prewalk.restart", input: {} };
@@ -884,6 +903,7 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     if (!rest) return { kind: "error", error: zh ? "用法 /schedule <时间> <提示词>" : "Usage /schedule <when> <prompt>" };
     return { kind: "typed", name: "session.schedule.add", input: { when, text: rest } };
   }
+  if (command.typed?.name === "models.doses.set") return { kind: "dose", recipe: trimmed };
   if (command.name === "sampling" && command.typed?.name === "session.sampling.get" && trimmed) {
     const [key, value, extra] = trimmed.split(/\s+/u, 3);
     const parameter = key === "top_p" ? "topP" : key === "top_k" ? "topK" : key;

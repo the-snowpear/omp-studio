@@ -72,6 +72,11 @@ it("refreshes on snapshot model and suffix-tier changes and discards the retired
   view.rerender(page("zh"));
   expect(screen.getByRole("combobox", { name: "服务档位" }).textContent).toBe("Normal");
   expect(client.command).toHaveBeenCalledTimes(reads);
+  next = { ...next, selected: "fast", fastActive: true, supported: ["normal"] };
+  publish();
+  await screen.findByText(/当前请求使用 Fast/);
+  expect(screen.getByRole<HTMLButtonElement>("combobox").disabled).toBe(true);
+  expect(screen.getByRole("combobox").textContent).toBe("Fast");
 });
 it("preview exposes supported speeds and preserves its selection when the menu reopens without a native write", async () => {
  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");

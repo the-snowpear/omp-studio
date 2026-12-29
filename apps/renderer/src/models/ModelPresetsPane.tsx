@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { WorkspaceEmpty } from "../workspaces/Workspace";
+import { parseRoleSelector, type SelectorModel } from "./modelSelector";
 import { describePresetEdits, thinkingLabel } from "./presetEdits";
 import { PREVIEW_MODEL_PRESETS, PREVIEW_PRESET_EDITS, PREVIEW_PRESET_OVERRIDES } from "../preview/sessionOptionsPreview";
 import { formatRoleDesc } from "./config/presentation";
@@ -22,7 +23,6 @@ type Tone = "success" | "warn" | "error";
 const NAME_PATTERN = /^[a-zA-Z][\w-]*$/u;
 /** Upstream `THINKING_EFFORTS`, least to most intensive; drawn as a bar meter. */
 const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
-const SELECTOR_LEVEL = /:(off|auto|inherit|minimal|low|medium|high|xhigh|max|persistent)$/u;
 
 const SOURCE_LABEL: Record<StudioSettingScope, [zh: string, en: string]> = {
   global: ["全局配置", "Global config"],
@@ -35,9 +35,8 @@ const SOURCE_LABEL: Record<StudioSettingScope, [zh: string, en: string]> = {
 const sourceLabel = (source: StudioSettingScope, zh: boolean) => (SOURCE_LABEL[source] ?? [source, source])[zh ? 0 : 1];
 
 /** `provider/model:level` → parts. Bare ids and role aliases keep an empty provider. */
-function splitSelector(selector: string): { provider: string; model: string; level: string | undefined } {
-  const level = SELECTOR_LEVEL.exec(selector)?.[1];
-  const base = level ? selector.slice(0, -(level.length + 1)) : selector;
+function splitSelector(selector: string, models: readonly SelectorModel[]) {
+  const { primary: base, thinking: level } = parseRoleSelector(selector, models);
   const slash = base.indexOf("/");
   return slash > 0 ? { provider: base.slice(0, slash), model: base.slice(slash + 1), level } : { provider: "", model: base, level };
 }
@@ -60,7 +59,13 @@ function resultTone(result: ModelPresetResult): Tone {
 }
 const TONE_ICON: Record<Tone, IconName> = { success: "check", warn: "alert", error: "alert-c" };
 
-export function ModelPresetsPane({ client, sessionId, available, visible = true, capabilities }: SessionOptionsProps) {
+export function ModelPresetsPane({ client, sessionId, available, visible = true, capabilities, models = [], sessionStorage, storageBlocked, unnamedEdits, onChanged }: SessionOptionsProps & {
+  models?: readonly SelectorModel[];
+  sessionStorage?: boolean;
+  storageBlocked?: string | undefined;
+  unnamedEdits?: boolean;
+  onChanged?: (row?: ModelPresetRow) => void;
+}) {
   const { preview, marks } = usePreviewMode(); const { resolvedLanguage, t } = useI18n(); const zh = resolvedLanguage === "zh";
   const [list, setList] = useState<SessionOptionsResultMap["models.presets.list"]>();
   const { presets: rows, canClear, unsavedPreset } = list ?? { presets: [] };
@@ -73,6 +78,12 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
   const epoch = useRef(0); const lock = useRef(false); const inputId = useId(); const hintId = useId();
   const supports = (id: string) => preview || capabilities?.capabilities.some(item => item.id === id && item.grade !== "unavailable") === true;
   const enabled = preview || (available && !!sessionId && supports("models.presets.list"));
+  // A legacy preset switch can write the startup preset even when the Host reports session-only storage.
+  const switchBlocked = storageBlocked ?? (sessionStorage && !supports("session.modelRoles.get")
+    ? zh ? "当前 Runtime 不支持仅在会话中切换预设。" : "This Runtime cannot switch presets for this session only."
+    : undefined);
+  const canRun = (kind: PresetAction["kind"]) => supports(kind) &&
+    (kind !== "models.presets.apply" && kind !== "models.presets.clear" || !switchBlocked);
   const invoke = useCallback(async <K extends keyof SessionOptionsResultMap>(kind: K, input: CommandInput<K>): Promise<SessionOptionsResultMap[K]> => {
     const handle = await client.command(kind, input); return (await waitReceipt<{ result: SessionOptionsResultMap[K] }>(client, handle.requestId)).result;
   }, [client]);
@@ -83,6 +94,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
     setResult(undefined);
     setConfirm(undefined);
     setSelected(undefined);
+    setName("");
     setList(preview ? {
       presets: PREVIEW_MODEL_PRESETS.map(row => ({ ...row, active: false })),
       canClear: true, unsavedPreset: PREVIEW_PRESET_EDITS,
@@ -109,8 +121,13 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
     return () => { active = false; };
   }, [client, preview, visible, enabled, sessionId, reload]);
 
+  useEffect(() => {
+    setConfirm(current => current?.kind === "models.presets.clear" || current?.kind === "models.presets.apply" ? undefined : current);
+  }, [sessionStorage, !!switchBlocked]);
+
   const apply = async () => {
-    if (!confirm || lock.current || !enabled || !supports(confirm.kind) || !list) return;
+    if (!confirm || lock.current || !enabled || !canRun(confirm.kind) || !list) return;
+    const deletingActive = confirm.kind === "models.presets.delete" && rows.some(row => row.name === confirm.name && row.active);
     // Invalidate any list request started before the user confirmed this change.
     const generation = ++epoch.current;
     lock.current = true;
@@ -122,20 +139,24 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
         if (confirm.kind === "models.presets.delete") {
           const presets = rows.filter(row => row.name !== confirm.name);
           setList({ ...list, presets, canClear: !!unsavedPreset || presets.some(row => row.active) });
+          if (deletingActive) onChanged?.();
           setResult({ outcome: "deleted" });
         } else if (confirm.kind === "models.presets.clear") {
+          onChanged?.();
           setList({ presets: rows.map(row => ({ ...row, active: false })), canClear: false });
           setResult({ outcome: "switched" });
         } else if (confirm.kind === "models.presets.save") {
           const base = rows.find(row => row.active || row.name === unsavedPreset?.name) ?? PREVIEW_MODEL_PRESETS[0]!;
           const presets = rows.filter(row => row.name !== confirm.name).map(row => ({ ...row, active: false }));
           presets.push({ ...base, ...(unsavedPreset && { thinking: PREVIEW_PRESET_OVERRIDES.thinking, roles: { ...base.roles, ...PREVIEW_PRESET_OVERRIDES.roles } }), name: confirm.name, source: "global", active: true });
+          onChanged?.(presets.at(-1));
           setList({ presets: presets.sort((a, b) => a.name.localeCompare(b.name)), canClear: true });
           setResult({ outcome: "saved" });
           setName("");
         } else {
           const target = rows.find(row => row.name === confirm.name);
-          const lead = target?.roles.default?.replace(SELECTOR_LEVEL, "");
+          onChanged?.(target);
+          const lead = parseRoleSelector(target?.roles.default ?? "", models).primary;
           setList({ presets: rows.map(row => ({ ...row, active: row === target })), canClear: !!target });
           setResult({ outcome: "switched", ...(lead && { model: lead }), ...(target?.thinking && { thinking: target.thinking }) });
         }
@@ -145,6 +166,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
           : await invoke(confirm.kind, { sessionId: sessionId!, name: confirm.name });
         if (generation !== epoch.current) return;
         setResult(outcome);
+        if (outcome.outcome === "deleted" ? deletingActive : ["switched", "failed", "saved"].includes(outcome.outcome)) onChanged?.();
         if (outcome.outcome === "saved") setName("");
         // Keep the last list visible but disabled until the refresh completes. Retry only the read.
         setReload(value => value + 1);
@@ -191,8 +213,12 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
     const target = rows.find(row => row.name === confirm.name);
     const danger = confirm.kind === "models.presets.delete";
     const title = clear ? (zh ? "恢复配置中的角色" : "Use configured roles") : danger ? zh ? "删除预设" : "Delete preset" : confirm.kind === "models.presets.save" ? zh ? "保存完整配置" : "Save complete setup" : zh ? "切换角色与模型" : "Apply roles and model";
-    const body = clear
+    const body = clear && sessionStorage
+      ? zh ? "当前会话将恢复配置中的角色和默认模型。新会话的启动预设保持不变，已保存的预设仍可使用。" : "Restore the configured roles and default model for this session only. The startup preset is unchanged. Saved presets remain available."
+      : clear
       ? zh ? "当前会话将恢复配置中的角色和默认模型，新会话将不再自动套用预设。已保存的预设仍可使用。" : "Use the configured roles and default model in this session. New sessions will start without a preset. Saved presets remain available."
+      : confirm.kind === "models.presets.apply" && sessionStorage
+      ? zh ? "预设将替换本会话的角色更改，不影响新会话的启动预设。请先保存需要保留的更改。" : "This replaces role edits in this session without changing the startup preset. Save any changes you want to keep first."
       : confirm.kind === "models.presets.apply"
       ? zh ? "当前会话的角色修改会被预设替换，新会话也将使用该预设。请先保存需要保留的修改。" : "This replaces unsaved role changes in this session and selects the preset for new sessions. Save any changes you want to keep first."
       : confirm.kind === "models.presets.save"
@@ -205,7 +231,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
       <div className="mp-confirm-body"><strong>{title}{confirm.name && <> · <span className="mono">{confirm.name}</span></>}</strong><p>{body}</p></div>
       <div className="mp-confirm-actions">
         <button type="button" className="btn outline" disabled={busy} onClick={() => setConfirm(undefined)}>{zh ? "取消" : "Cancel"}</button>
-        <button type="button" className={danger ? "btn danger solid" : "btn primary"} disabled={busy || !supports(confirm.kind)} onClick={() => void apply()}>{zh ? "确认" : "Confirm"}</button>
+        <button type="button" className={danger ? "btn danger solid" : "btn primary"} disabled={busy || !canRun(confirm.kind)} onClick={() => void apply()}>{zh ? "确认" : "Confirm"}</button>
       </div>
     </div>;
   };
@@ -245,8 +271,8 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
           <p>{zh ? "把整条角色链和默认推理档位存成快照，在不同任务之间一键切换。生效值由原生配置层级决定，冲突会在切换后列出。" : "Snapshot the whole role chain and default thinking level, then switch between tasks in one step. Native configuration scopes decide effective values; conflicts are listed after switching."}</p>
           {activeRow ? <p className="mp-intro-active"><span className="mp-live-dot" aria-hidden="true" />{zh ? "当前配置匹配" : "Current setup matches"} <b className="mono">{activeRow.name}</b></p> : rows.length && !unsavedPreset ? <p className="mp-intro-active is-idle">{zh ? "当前配置未匹配任何预设" : "Current setup matches no preset"}</p> : null}
           {canClear && supports("models.presets.clear") && <button type="button" className="btn small outline"
-            disabled={!enabled || busy} onClick={() => setConfirm({ kind: "models.presets.clear" })}>
-            {zh ? "停用预设" : "Stop using preset"}
+            disabled={!enabled || busy || !!switchBlocked} onClick={() => setConfirm({ kind: "models.presets.clear" })}>
+            {unnamedEdits ? (zh ? "恢复已配置的角色" : "Restore configured roles") : (zh ? "停用预设" : "Stop using preset")}
           </button>}
         </div>
       </div>
@@ -264,6 +290,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
       </form>
     </header>
 
+    {enabled && switchBlocked && <p className="mp-callout" data-tone="neutral" role="status">{switchBlocked}</p>}
     {enabled && unsavedPreset && <div className="mp-callout" data-tone="warn" role="status">
       <span className="mp-callout-glyph"><Icon name="layers" /></span>
       <div className="mp-callout-body">
@@ -301,7 +328,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
                 {row.active ? <span className="mp-live"><span className="mp-live-dot" />{zh ? "生效中" : "Active"}</span> : null}
                 {row.error ? <span className="mp-card-flag"><Icon name="alert" extra="sm" /></span> : null}
               </span>
-              <span className="mp-card-model mono">{row.error ? (zh ? "配置无效" : "Invalid configuration") : lead ? splitSelector(lead).model : (zh ? "自动选择" : "Automatic")}</span>
+              <span className="mp-card-model mono">{row.error ? (zh ? "配置无效" : "Invalid configuration") : lead ? splitSelector(lead, models).model : (zh ? "自动选择" : "Automatic")}</span>
               <span className="mp-card-meta">
                 <span>{sourceLabel(row.source, zh)}</span>
                 <span>{zh ? `${roleCount} 个角色` : `${roleCount} ${roleCount === 1 ? "role" : "roles"}`}</span>
@@ -320,7 +347,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
           </div>
           <div className="mp-detail-actions">
             <button type="button" className="btn danger" disabled={!enabled || busy || !supports("models.presets.delete")} onClick={() => setConfirm({ kind: "models.presets.delete", name: picked.name })}><Icon name="trash" extra="sm" />{zh ? "删除" : "Delete"}</button>
-            <button type="button" className="btn primary" disabled={!enabled || busy || !!picked.error || !supports("models.presets.apply")} onClick={() => setConfirm({ kind: "models.presets.apply", name: picked.name })}>{zh ? "应用预设" : "Apply preset"}</button>
+            <button type="button" className="btn primary" disabled={!enabled || busy || !!picked.error || !canRun("models.presets.apply")} onClick={() => setConfirm({ kind: "models.presets.apply", name: picked.name })}>{zh ? "应用预设" : "Apply preset"}</button>
           </div>
         </header>
         <dl className="mp-facts">
@@ -331,7 +358,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
         {picked.error ? <div className="mp-callout" data-tone="error" role="alert"><span className="mp-callout-glyph"><Icon name="alert-c" /></span><div className="mp-callout-body"><strong>{zh ? "预设配置无效，无法应用" : "This preset is malformed and cannot be applied"}</strong><p className="mono">{picked.error}</p></div></div> : null}
         {confirmPanel("detail")}
         {Object.keys(picked.roles).length ? <ol className="mp-chain" aria-label={zh ? "角色链" : "Role chain"}>{orderedRoles(picked.roles).map(([role, selector]) => {
-          const parts = splitSelector(selector ?? ""); const desc = formatRoleDesc({ id: role, desc: "", builtin: true }, t);
+          const parts = splitSelector(selector ?? "", models); const desc = formatRoleDesc({ id: role, desc: "", builtin: true }, t);
           return <li key={role} className="mp-role" data-primary={role === "default" ? "" : undefined}>
             <span className="mp-role-node" aria-hidden="true" />
             <div className="mp-role-id">
@@ -345,7 +372,9 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
             </div>
           </li>;
         })}</ol> : !picked.error ? <p className="mp-muted mp-chain-empty">{zh ? "此预设没有记录角色分配；应用后会话将自动选择可用模型。" : "This preset records no role assignments; applying it picks an available model automatically."}</p> : null}
-        <p className="mp-detail-foot"><Icon name="info" extra="sm" />{picked.source === "global"
+        <p className="mp-detail-foot"><Icon name="info" extra="sm" />{sessionStorage
+          ? zh ? "应用只会切换当前会话的角色和默认模型，不会更改启动预设。" : "Applying changes roles and the default model for this session only. The startup preset is unchanged."
+          : picked.source === "global"
           ? zh ? "应用后，当前会话切换到预设的默认模型，新会话也会沿用该预设。" : "Applying switches this session to the preset’s default model and makes the preset the default for new sessions."
           : zh ? `此预设来自${sourceLabel(picked.source, zh)}，可以应用，但只能在该配置中修改或删除。` : `This preset comes from the ${sourceLabel(picked.source, zh).toLowerCase()}; it can be applied but only edited or removed there.`}</p>
       </section>

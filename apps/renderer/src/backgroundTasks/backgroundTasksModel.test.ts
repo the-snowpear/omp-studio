@@ -74,9 +74,10 @@ it("advances live durations but freezes terminal durations and keeps missing tim
 it("shows only main-conversation commands, never delegated agents or their descendants", () => {
   const root = job("own-command");
   const delegation = job("launch-agent", "running", { type: "task", agentId: "child" as StudioJobSnapshot["ownerAgentId"] });
+  const extensionAgent = job("extension-turn", "queued", { source: "extension", type: "task", agentId: "external" as StudioJobSnapshot["ownerAgentId"] });
   const child = job("child-shell", "running", { ownerAgentId: "child" as StudioJobSnapshot["ownerAgentId"] });
   const nested = job("nested-shell", "completed", { ownerAgentId: "grandchild" as StudioJobSnapshot["ownerAgentId"] });
-  expect(mainConversationJobs([root, delegation, child, nested], "main")).toEqual([root]);
+  expect(mainConversationJobs([root, delegation, extensionAgent, child, nested], "main")).toEqual([root]);
   expect(mainConversationJobs([root, child], undefined)).toEqual([]);
   expect(mainConversationJobs([root], "other-main")).toEqual([]);
 });

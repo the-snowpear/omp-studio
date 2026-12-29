@@ -1,3 +1,6 @@
+import { setCompactionPresentation } from "../src/session/compaction/presentation";
+import { SessionManager } from "../src/session/session-manager";
+import { StudioConversationEntryIdentity } from "../src/studio/services/conversation-entry-identity";
 import { OutputSink } from "../src/tools/streaming-output";
 import { homedir } from "node:os";
 import { setStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
@@ -436,6 +439,36 @@ describe("ConversationLiveProjector", () => {
 		expect(wireAll(events).map(event => event.kind as string)).toEqual(kinds(events));
 	});
 
+	test("carries only native title lines through coalescing, corrections and completion", () => {
+		const { projector, events } = createProjector();
+		const text = "Comparing files\nChecking types";
+		const message = assistant([
+			{ type: "thinking", thinking: text, titles: true, thinkingSignature: "private-signature" },
+			{ type: "redactedThinking", data: "private-payload" },
+			{ type: "thinking", thinking: "Ordinary summary", summary: true },
+		]);
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message });
+		for (const delta of ["Comparing files\n", "Checking"]) {
+			projector.project(update(message, { type: "thinking_delta", contentIndex: 0, delta, partial: message }));
+		}
+		projector.flush();
+		projector.project(update(message, { type: "thinking_end", contentIndex: 0, content: text, partial: message }));
+		projector.project({ type: "message_end", message });
+		const wire = wireAll(events);
+		const updates = wire.filter(event => event.kind === "conversation.message.delta");
+		expect(updates).toMatchObject([
+			{ blockType: "thinking", titles: true, delta: "Comparing files\nChecking" },
+			{ blockType: "thinking", titles: true, delta: text, updateMode: "replace" },
+		]);
+		const completed = wire.find(event => event.kind === "conversation.message.completed");
+		expect(completed?.item.content).toEqual([
+			{ type: "thinking", text, titles: true },
+			{ type: "thinking", text: "Ordinary summary" },
+		]);
+		expect(JSON.stringify(wire)).not.toContain("private-");
+	});
+
 	test("keeps thinking and text on separate blocks", () => {
 		const { projector, events } = createProjector();
 		const message = assistant([
@@ -821,6 +854,77 @@ describe("ConversationLiveProjector", () => {
 		expect(JSON.stringify(events)).not.toContain("/home/");
 	});
 
+	test("projects the actual handoff and cold resume instead of the generic wire action", () => {
+		const { projector, events } = createProjector();
+		const event = {
+			type: "auto_compaction_end",
+			action: "context-full",
+			aborted: false,
+			willRetry: false,
+			result: { summary: "summary", firstKeptEntryId: "leaf", tokensBefore: 100 },
+		} as const;
+		setCompactionPresentation(event, { method: "handoff", trigger: "cold-resume" });
+		const identity = new StudioConversationEntryIdentity(SessionManager.inMemory());
+		projector.project(structuredClone(identity.prepare(event)));
+		expect(events.find(item => item.kind === "conversation.compaction.completed")).toMatchObject({
+			item: { method: "handoff", cold: true },
+		});
+	});
+
+	test("manual soft compaction closes a parked turn once and leaves the next run a new identity", () => {
+		const { projector, events } = createProjector();
+		const message = assistant([{ type: "text", text: "Working" }]);
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_end", message });
+		projector.project({ type: "agent_pause", messages: [message], yielded: false, awaiting: false });
+		projector.project({ type: "manual_compaction_start", mode: "soft" });
+		expect(events.slice(-2)).toEqual([
+			{ kind: "conversation.turn.aborted", sessionId: "session-1", turnId: "turn-1" },
+			{ kind: "conversation.compaction.started", sessionId: "session-1", source: "manual", action: "soft" },
+		]);
+		projector.project({ type: "manual_compaction_end", aborted: false, skipped: true });
+		projector.project({ type: "agent_end", messages: [] });
+		expect(events.filter(event => event.kind.startsWith("conversation.turn."))).toHaveLength(1);
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message });
+		expect(events.at(-1)).toMatchObject({ kind: "conversation.message.started", turnId: "turn-2" });
+		projector.dispose();
+	});
+
+	test("automatic soft compaction and a manual background handoff leave the running turn intact", () => {
+		const { projector, events } = createProjector();
+		const message = assistant([{ type: "text", text: "Still working" }]);
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message });
+		const auto = { type: "auto_compaction_start", reason: "threshold", action: "context-full" } as const;
+		setCompactionPresentation(auto, { method: "soft" });
+		projector.project(auto);
+		expect(events.at(-1)).toMatchObject({ kind: "conversation.compaction.started", source: "auto", action: "soft" });
+		projector.project({
+			type: "auto_compaction_end",
+			action: "context-full",
+			result: undefined,
+			aborted: false,
+			willRetry: false,
+			skipped: true,
+		});
+		projector.project({ type: "manual_compaction_start", mode: "handoff" });
+		expect(events.at(-1)).toMatchObject({
+			kind: "conversation.compaction.started",
+			source: "manual",
+			background: true,
+			action: "handoff",
+		});
+		projector.project({ type: "manual_compaction_end", aborted: true });
+		projector.project({ type: "message_end", message });
+		expect(events.at(-1)).toMatchObject({ kind: "conversation.message.completed", turnId: "turn-1" });
+		projector.project({ type: "agent_end", messages: [message] });
+		expect(events.filter(event => event.kind.startsWith("conversation.turn."))).toEqual([
+			{ kind: "conversation.turn.completed", sessionId: "session-1", turnId: "turn-1" },
+		]);
+		projector.dispose();
+	});
+
 	test("projects compaction start and completed without preserveData", () => {
 		const { projector, events } = createProjector();
 		projector.project({ type: "agent_start" });
@@ -844,6 +948,7 @@ describe("ConversationLiveProjector", () => {
 		expect(started).toEqual({
 			kind: "conversation.compaction.started",
 			sessionId: "session-1",
+			source: "auto",
 			action: "context-full",
 		});
 		expect(completed?.kind === "conversation.compaction.completed" && completed.aborted).toBe(false);

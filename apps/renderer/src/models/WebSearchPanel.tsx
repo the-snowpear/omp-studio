@@ -110,6 +110,8 @@ interface WebSearchPanelProps {
   readonly onDirtyChange?: (dirty: boolean) => void;
   readonly preview: boolean;
   readonly webSearch: WebSearchConfigReadModel;
+  readonly routingLocked?: boolean;
+  readonly onOpenRoles?: () => void;
   readonly models?: readonly import("@omp-studio/client-contract").AvailableModelRecord[];
   /** Real mode: whether in-app OAuth login is available on this Host. */
   readonly loginAvailable: boolean;
@@ -130,8 +132,8 @@ function credStateOf(provider: SearchProvider | undefined): CredState {
   return provider.credentialUnknown ? "unknown" : "missing";
 }
 
-export function WebSearchPanel({ client, preview, sessionId, visible = true, runtimeAvailable = false, capabilities, onReadyCount, onDirtyChange, webSearch, models = [], loginAvailable, onSaved, onPreviewSave }: WebSearchPanelProps) {
-  const { t } = useI18n();
+export function WebSearchPanel({ client, preview, sessionId, visible = true, runtimeAvailable = false, capabilities, onReadyCount, onDirtyChange, webSearch, routingLocked, onOpenRoles, models = [], loginAvailable, onSaved, onPreviewSave }: WebSearchPanelProps) {
+  const { t, resolvedLanguage } = useI18n();
   const { marks } = usePreviewMode();
   const [draft, setDraft] = useState<Draft>(() => draftFromReadModel(webSearch));
   const [busy, setBusy] = useState(false);
@@ -229,8 +231,8 @@ export function WebSearchPanel({ client, preview, sessionId, visible = true, run
     );
   }, [draft, webSearch]);
   const routingDirty = useMemo(
-    () => Boolean(routingDraft && !sameRouting(webSearch.routing, routingDraft)),
-    [routingDraft, webSearch.routing],
+    () => Boolean(!routingLocked && routingDraft && !sameRouting(webSearch.routing, routingDraft)),
+    [routingLocked, routingDraft, webSearch.routing],
   );
   paramsDirtyRef.current = paramsDirty;
   routingDirtyRef.current = routingDirty;
@@ -609,7 +611,29 @@ export function WebSearchPanel({ client, preview, sessionId, visible = true, run
         </div>}
       </section>
 
-      {routingDraft ? <WebRoleChain preview={preview} routing={routingDraft} onChange={(next) => { setChainError(""); setRoutingDraft(next); }} models={models} busy={busy} error={chainError} onSave={saveChain} /> : (
+      {routingLocked && routingDraft ? (
+        <section className="wsx-section">
+          <div className="wsx-chain-heading">
+            <div className="wsx-section-head">
+              <div>
+                <b>{resolvedLanguage === "zh" ? "本会话的 Web 路由在角色中管理" : "Web routing is managed in Roles"}</b>
+                <span className="wsx-sub">
+                  {resolvedLanguage === "zh"
+                    ? "请在「角色」中更改本会话的 Web 模型。回退链保留配置文件中的设置。"
+                    : "Change this session’s Web model in Roles. Fallback chains stay in the config file."}
+                </span>
+              </div>
+            </div>
+            {onOpenRoles ? (
+              <button type="button" className="btn small outline" onClick={onOpenRoles}>
+                <Icon name="steering" extra="sm" />
+                {resolvedLanguage === "zh" ? "前往角色" : "Open Roles"}
+              </button>
+            ) : null}
+          </div>
+        </section>
+      )
+        : routingDraft ? <WebRoleChain preview={preview} routing={routingDraft} onChange={(next) => { setChainError(""); setRoutingDraft(next); }} models={models} busy={busy} error={chainError} onSave={saveChain} /> : (
 <section className="wsx-section">
         <div className="wsx-section-head">
           <div>

@@ -256,6 +256,137 @@
 /* Banners, the saved notice and the loading skeleton. */
 .rs-banner { display: flex; align-items: center; gap: var(--sp-8); margin: 0 0 var(--sp-12); padding: var(--sp-8) var(--sp-12); border: 1px dashed var(--border); border-radius: var(--r-6); background: color-mix(in srgb, var(--text) 2%, transparent); animation: var(--motion-fade); }
 .rs-banner .icon { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.rs-review {
+  display: grid;
+  gap: var(--sp-10);
+  margin-top: var(--sp-12);
+  padding: var(--sp-12) var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--bg-inset);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  animation: var(--motion-reveal);
+}
+.rs-review.is-default-change {
+  border-color: color-mix(in srgb, var(--amber) 35%, var(--border));
+  border-left: 3px solid var(--amber);
+  background: color-mix(in srgb, var(--amber-soft) 35%, var(--bg-inset));
+}
+.rs-review.is-danger {
+  border-color: color-mix(in srgb, var(--red) 35%, var(--border));
+  border-left: 3px solid var(--red);
+}
+.rs-review strong, .rs-review b { color: var(--text); }
+.rs-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+.rs-review-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.rs-review-icon[data-tone="warn"] {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.rs-review-icon[data-tone="danger"] {
+  background: var(--red-soft);
+  color: var(--red);
+}
+.rs-review-model {
+  padding: 2px var(--sp-8);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+}
+.rs-review-lead {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+.rs-review-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--sp-8);
+}
+.rs-review-opt {
+  display: grid;
+  gap: var(--sp-4);
+  align-content: start;
+  min-width: 0;
+  padding: var(--sp-10) var(--sp-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface);
+}
+.rs-review-opt.is-next {
+  border-color: var(--accent-border);
+  background: color-mix(in srgb, var(--accent-softer) 65%, var(--surface));
+}
+.rs-review-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+}
+.rs-review-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.rs-review-hint > .icon { flex: none; }
+.rs-review-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); }
+.rs-review-actions .btn { height: auto; min-height: 28px; white-space: normal; }
+.rs-review-confirm {
+  display: grid;
+  gap: var(--sp-10);
+  margin-top: var(--sp-4);
+  padding: var(--sp-12) var(--sp-14);
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--border));
+  border-left: 3px solid var(--red);
+  border-radius: var(--r-8);
+  background: color-mix(in srgb, var(--red-soft) 55%, var(--surface));
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.55;
+  animation: var(--motion-reveal);
+}
+.rs-review-confirm-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-10);
+}
+.rs-review-confirm-head > div {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.rs-review-confirm-head strong { color: var(--text); font-weight: var(--fw-semibold); }
+.rs-review-confirm-head p { margin: 0; color: var(--text-2); }
+@media (max-width: 640px) {
+  .rs-review-options { grid-template-columns: minmax(0, 1fr); }
+  .rs-review-arrow { display: none; }
+}
+.page[data-page-size="narrow"] .rs-review-options { grid-template-columns: minmax(0, 1fr); }
+.page[data-page-size="narrow"] .rs-review-arrow { display: none; }
 .rs-saved { display: inline-flex; align-items: center; gap: var(--sp-6); margin-top: var(--sp-12); color: var(--green); font-size: var(--fs-12); animation: var(--motion-reveal); }
 .rs-saved .icon { width: 13px; height: 13px; }
 .rs-spinner { flex: none; width: 12px; height: 12px; border: 1.5px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: omp-spin var(--loop-spin) linear infinite; }

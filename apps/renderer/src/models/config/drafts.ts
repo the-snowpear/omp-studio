@@ -71,6 +71,7 @@ function sharedModelForm(from: DraftOverride | ModelCatalogEntry | undefined, co
     sessionHeader: from?.sessionHeader ?? "",
     extraBodyText: from?.extraBody && Object.keys(from.extraBody).length ? JSON.stringify(from.extraBody, null, 2) : "",
     hadExtraBody: from?.extraBody !== undefined,
+    sideTurnCache: from?.sideTurnCache ?? "",
     voice: from?.voice ?? "",
     speechFormats: [...(from?.speechFormats ?? [])],
     name: from?.name ?? "",
@@ -147,6 +148,7 @@ function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
   const extraBody = parseExtraBody(form.extraBodyText);
   if (extraBody) next.extraBody = extraBody;
   else if (extraBody === undefined && form.hadExtraBody) next.extraBody = {};
+  if (form.sideTurnCache) next.sideTurnCache = form.sideTurnCache;
   if (form.speechFormats.length > 0) next.speechFormats = [...form.speechFormats];
   const premium = parseOptionalNumber(form.premiumMultiplier);
   if (premium !== undefined) next.premiumMultiplier = premium;
@@ -459,18 +461,24 @@ export function withRoleModel(
   primary: string,
   model: AvailableModelRecord | undefined,
 ): ModelRoleDraft {
-  const thinking = role.primary !== primary ? thinkingForRoleModel(role.thinking, model) : clampRoleThinking(role.thinking, model);
+  const thinking = role.scope === "session" && (role.thinking === "auto" || role.thinking === "inherit") && model?.reasoning !== false
+    ? role.thinking : role.primary !== primary ? thinkingForRoleModel(role.thinking, model) : clampRoleThinking(role.thinking, model);
   const { issue: _ignored, thinking: _thinking, ...rest } = role;
   const thinkingAdjustment = role.thinking && thinking && role.thinking !== thinking ? `${role.thinking} → ${thinking}` : (role as ModelRoleDraft).thinkingAdjustment;
   return { ...rest, primary, ...(thinking ? { thinking } : {}), ...(thinkingAdjustment ? { thinkingAdjustment } : {}) };
 }
 
-export function roleThinkingUi(role: Pick<ModelRoleRecord, "thinking">, model: AvailableModelRecord | undefined) {
+export function roleThinkingUi(role: Pick<ModelRoleRecord, "thinking">, model: AvailableModelRecord | undefined, sessionOnly = false) {
   const control = roleThinkingControl(model);
+  const special = sessionOnly && (role.thinking === "auto" || role.thinking === "inherit");
   return {
-    items: MODEL_THINKING.filter((item) => control.ids.includes(item.id)),
+    items: [
+      ...(sessionOnly ? [{ id: "auto", label: "Auto" }] : []),
+      ...(special && role.thinking === "inherit" ? [{ id: "inherit", label: "Inherit" }] : []),
+      ...MODEL_THINKING.filter((item) => control.ids.includes(item.id)),
+    ],
     disabled: control.disabled,
-    value: role.thinking === undefined ? "" : (clampRoleThinking(role.thinking, model) ?? "off"),
+    value: role.thinking === undefined ? "" : special ? role.thinking : (clampRoleThinking(role.thinking, model) ?? "off"),
   };
 }
 
@@ -623,25 +631,6 @@ export function readModelRoles(value: unknown): Record<string, string> {
     if (typeof item === "string" && item.trim()) out[key] = item.trim();
   }
   return out;
-}
-
-function parseRoleSelector(selector: string): { primary: string; thinking?: string } {
-  const idx = selector.lastIndexOf(":");
-  if (idx > 0) {
-    const suffix = selector.slice(idx + 1);
-    if (MODEL_THINKING.some((item) => item.id === suffix)) {
-      return { primary: selector.slice(0, idx), thinking: suffix };
-    }
-  }
-  return { primary: selector };
-}
-
-export function applyRoleSelector(role: ModelRoleRecord, selector: string): ModelRoleRecord {
-  const parsed = parseRoleSelector(selector);
-  const { issue: _ignored, thinking: _thinking, ...rest } = role;
-  return parsed.thinking
-    ? { ...rest, primary: parsed.primary, thinking: parsed.thinking }
-    : { ...rest, primary: parsed.primary };
 }
 
 export function assignedRoleIds(roles: ReadonlyArray<ModelRoleRecord>, selector: string): string[] {

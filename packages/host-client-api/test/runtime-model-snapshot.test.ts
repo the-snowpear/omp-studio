@@ -229,6 +229,18 @@ test("draft models.get hits verified workspace cache before reading config or bo
   } finally { await owner.close(); await draft.close(); }
 });
 
+test("a draft cannot inherit a session-only role catalog from the shared workspace cache", async () => {
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => "same-files" });
+  const scope = { cwd: "workspace", locale: "en" as const };
+  const remember = (model: ModelConfigReadModel) => cache.rememberModels(scope, model, cache.modelWriteEpoch, Promise.resolve("same-files"));
+  remember(config());
+  assert.ok(await cache.getModels(scope));
+  remember({ ...config(), modelRoleStorage: "session", availableModels: [row("private")] });
+  assert.equal(await cache.getModels(scope), undefined);
+  remember({ ...config(), roles: [{ ...config().roles[0]!, scope: "session", primary: "gateway/preset" }] });
+  assert.equal(await cache.getModels(scope), undefined);
+});
+
 test("shared manifests expose commands and only environment-readonly capabilities to an unbound draft", async () => {
   const cache = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
   const scope = { cwd: "workspace", locale: "en" as const };
@@ -312,6 +324,23 @@ function liveModels(runtime: ModelRuntime) {
     currentSession: () => controller,
   };
 }
+test("opening a picker revalidates only the first page and only when the runtime publishes discovery revisions", async () => {
+  for (const supported of [false, true]) {
+    const runtime = new ModelRuntime(), live = liveModels(runtime);
+    if (supported) live.snapshot()!.modelCatalogRevision = 0;
+    const requests: ModelAvailableOperation[] = [];
+    runtime.beforeRead = operation => requests.push(operation);
+    const owner = facade({ get: () => config() } as unknown as HostModelsService, live);
+    try {
+      const result = await owner.query({ queryName: "models.get", input: { revalidate: true } });
+      assert.ok(result.ok);
+      assert.equal(result.result.availableModels.length, 2);
+      assert.deepEqual(requests.filter(operation => "revalidate" in operation), supported
+        ? [{ kind: "models.available.read", sessionId: "session", limit: 200, revalidate: true }] : []);
+    } finally { await owner.close(); }
+  }
+});
+
 function discoveryRequest(id = "model-refresh"): ClientCommandRequest<"models.discovery.refresh"> {
   return { commandName: "models.discovery.refresh", input: {}, requestId: id as CommandRequestId, idempotencyKey: id as IdempotencyKey };
 }

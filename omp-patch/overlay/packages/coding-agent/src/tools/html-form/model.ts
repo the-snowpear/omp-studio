@@ -80,7 +80,7 @@ export type FormBlock =
 	/** An `<img>`: `src` is an http(s) or `data:` URL, a `file:` URL or a local path (see `media.ts`). */
 	| { kind: "image"; src: string; alt: string }
 	/** An inline `<svg>`, serialized whole. */
-	| { kind: "svg"; markup: string; alt: string }
+	| { kind: "svg"; markup: string; alt: string; last: boolean }
 	/** A Mermaid diagram: `<pre class="mermaid">` or `<pre><code class="language-mermaid">`. */
 	| { kind: "mermaid"; source: string }
 	/**

@@ -1,9 +1,8 @@
 import type { ContextCategoryId, ContextEntrySummary, ContextViewIndex, ContextViewSourceMarker } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
-import { PREVIEW_CONTEXT_CARD } from "./contextCardPreview";
+import { PREVIEW_CONTEXT_CARD, PREVIEW_SERVER_TOOLS, previewSessionCompaction } from "./contextCardPreview";
 
 const context = PREVIEW_CONTEXT_CARD;
-const bufferTokens = 200_000;
 
 const ENTRY = (entry: Omit<ContextEntrySummary, "bytes" | "preview"> & { preview?: string }, zh = isZh()): ContextEntrySummary => ({
   bytes: Math.max(120, entry.tokens * 2),
@@ -69,23 +68,34 @@ export function previewContextSourceMarkers(entry: ContextEntrySummary): readonl
   return entry.id === "system-prompt/0" ? SOURCE_MARKERS : [];
 }
 
-export const PREVIEW_CONTEXT_VIEW: ContextViewIndex = {
-  sessionId: "demo-context",
-  snapshotId: "demo-snapshot",
-  capturedAt: "2026-10-28T10:00:00Z",
-  contextWindow: context.contextWindow,
-  usedTokens: context.usedTokens,
-  freeTokens: context.contextWindow - context.usedTokens - bufferTokens,
-  bufferTokens,
-  thresholdTokens: 800_000,
-  savedTokens: 6_400,
-  truncated: false,
-  notices: ["1 instruction file stays in System Prompt: the system prompt changed after it was built (e.g. by an extension hook or SDK callback)."],
-  model: { id: "preview-model", name: "preview-model" },
-  snapcompact: { visionCapable: true, savedTokens: 6_400 },
-  categories: [
+export function previewContextView(sessionId: string | undefined, zh: boolean): ContextViewIndex {
+  const { triggerTokens } = previewSessionCompaction(sessionId ?? "preview-context", context.contextWindow);
+  const bufferTokens = Math.min(context.contextWindow - (triggerTokens ?? context.contextWindow), context.contextWindow - context.usedTokens);
+  return {
+    sessionId: sessionId ?? "preview-context",
+    snapshotId: "demo-snapshot",
+    capturedAt: "2026-10-28T10:00:00Z",
+    contextWindow: context.contextWindow,
+    usedTokens: context.usedTokens,
+    anchored: context.anchored,
+    contextTokensSource: "server",
+    serverContextTokens: context.usedTokens,
+    server: PREVIEW_SERVER_TOOLS,
+    freeTokens: context.contextWindow - context.usedTokens - bufferTokens,
+    bufferTokens,
+    thresholdTokens: triggerTokens,
+    savedTokens: 6_400,
+    truncated: false,
+    notices: [zh ? "系统提示词在构建后发生变化，1 个指令文件仍计入系统提示词。" : "One instruction file remains in System Prompt because the prompt changed after it was built."],
+    model: { id: "preview-model", name: "preview-model" },
+    snapcompact: { visionCapable: true, savedTokens: 6_400 },
+    categories: PREVIEW_CATEGORIES,
+  };
+}
+
+const PREVIEW_CATEGORIES: ContextViewIndex["categories"] = [
     { id: "system-prompt", label: "System Prompt", tokens: context.systemPromptTokens, entries: 2 },
-    { id: "instruction-files", label: "Instruction Files", tokens: context.systemContextTokens, entries: 2 },
+    { id: "instruction-files", label: "Instruction Files", tokens: context.instructionFilesTokens ?? 0, entries: 2 },
     { id: "skills", label: "Skills", tokens: context.skillsTokens, entries: 1 },
     { id: "built-in-tools", label: "Built-in Tools", tokens: 12_000, entries: 3 },
     { id: "custom-tools", label: "Custom Tools", tokens: 6_000, entries: 1 },
@@ -103,8 +113,7 @@ export const PREVIEW_CONTEXT_VIEW: ContextViewIndex = {
         { id: "tool-output", key: "tool-output/tool-1", label: "read", tokens: 4_200, entries: 2 },
       ],
     },
-  ],
-};
+];
 
 export function previewContextEntries(category: ContextCategoryId, zh = isZh()): ContextEntrySummary[] {
   return buildEntries(zh)[category] ?? [];

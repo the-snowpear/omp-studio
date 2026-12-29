@@ -56,7 +56,19 @@ export interface ExternalSourceCapabilities {
   readonly disabledReasons?: Readonly<Record<string, string>>;
 }
 
+export interface StudioTodoPlan {
+  phases: Array<{ name: string; tasks: Array<{ content: string; status: "pending" | "in_progress" | "completed" | "abandoned" }> }>;
+  truncated: boolean;
+}
+
 export interface StudioAgentSnapshot {
+  /** Current task, independent of the latest activity or assistant response. */
+  taskSummary?: string;
+  /** Pending native task progress, not a synthetic starting agent. */
+  queued?: boolean;
+  /** The live handle supports generation-fenced model changes. */
+  canSwitchModel?: boolean;
+  todoPlan?: StudioTodoPlan;
   /** Shared task input recorded at the subagent's session_init. */
   sharedContext?: string;
   retry?: SubagentRetryState;
@@ -144,15 +156,17 @@ export interface AgentPeersResult {
 }
 
 export type AgentSubcommandsOperation =
+  | { kind: "agent.stop"; agentId: string; expectedGeneration: number }
   | { kind: "agent.command.invoke"; agentId: AgentId; expectedGeneration: Generation; command: string; args?: string }
   | { kind: "agent.view.focus"; agentId: AgentId | null };
 
 export interface AgentSubcommandsResultMap {
+  "agent.stop": { stopped: true };
   "agent.command.invoke": AgentCommandInvokeResult;
   "agent.view.focus": { changed: boolean };
 }
 
-export const AGENT_SUBCOMMAND_KINDS = ["agent.command.invoke", "agent.view.focus"] as const;
+export const AGENT_SUBCOMMAND_KINDS = ["agent.command.invoke", "agent.view.focus", "agent.stop"] as const;
 
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 

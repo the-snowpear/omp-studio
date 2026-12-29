@@ -132,7 +132,7 @@ type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit" | "s
 type SecretsQueryMap = { [K in SecretsQueryKind]: Omit<Extract<SecretsOperation, { kind: K }>, "kind"> };
 type WorkbenchQueryMap = { [K in WorkbenchQueryKind]: Omit<Extract<WorkbenchOperation, { kind: K }>, "kind"> };
 export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
-  "composer.preferences.get": EmptyInput;
+  "composer.preferences.get": { readonly configuredOnly?: boolean };
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
   "canvas.project.runs": { projectId: string };
@@ -169,7 +169,7 @@ export interface QueryInputMap extends WorkbenchQueryMap, SecretsQueryMap, Runti
   "residents.list": EmptyInput;
   "session.state": EmptyInput;
   "home.get": EmptyInput;
-  "models.get": EmptyInput;
+  "models.get": { readonly revalidate?: boolean };
   "models.provider.iconPreview": { readonly value: string };
   "models.adaptation.resolve": ModelAdaptationInput;
   "skills.get": EmptyInput;
@@ -700,7 +700,7 @@ export interface OutboxWorktreeLaunch {
 }
 
 export interface ConversationSubmission {
-  /** After denying an approval, steer the active session through the same delivery journal. */
+  /** Steer the active session through the delivery journal, independently of next-turn prompts. */
   readonly steer?: true;
   /** Only an explicitly requested, unchanged retry may reuse a failed ID. */
   readonly retry?: true;
@@ -717,6 +717,8 @@ export interface ConversationSubmission {
   readonly preferences: TurnPreferences;
 }
 export interface OutboxEntry {
+  /** Native admission is not a written user row. Keep the recovery copy until the matching row arrives. */
+  readonly steering?: "direct" | "admitted";
   readonly revision?: number;
   readonly attempt?: number;
   /** Host-fixed first admission timestamp persisted in DeliveryJournal. */
@@ -830,8 +832,8 @@ interface CoreCommandInputMap {
   "models.roles.create": ModelRoleCreateInput;
   /** Delete a custom role (`modelTags` + `modelRoles`). Built-in roles are rejected. */
   "models.roles.delete": { readonly roleId: string };
-  /** Switch `modelRoleStorage` between global config and `<cwd>/.omp/config.yml`. */
-  "models.roleStorage.set": { readonly storage: "global" | "project" };
+  /** Sets the preference only. Transcript selectors always use session.modelRoles.set. */
+  "models.roleStorage.set": { readonly storage: import("./read-models.js").ModelRoleStorage };
   /** Persist `retry.fallbackChains` and optional `retry.fallbackRevertPolicy`. */
   "models.fallback.set": ModelFallbackSetInput;
   /** Persist `modelProviderOrder` (ambiguous model-id provider precedence). */

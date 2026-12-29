@@ -112,6 +112,13 @@ describe("deriveMinimapMarks", () => {
     expect(marks[4]!.preview).toBe("早期对话压缩");
   });
 
+  it("labels the actual compaction and distinguishes cold resume from an idle method", () => {
+    const marks = deriveMinimapMarks([{
+      type: "compaction", item: { kind: "compaction", itemId: "cp", parentId: null, createdAt: "t", summary: "Summary", method: "handoff", cold: true },
+    }]);
+    expect(marks[0]!.preview).toBe("Summary · 交接压缩 · 冷恢复");
+  });
+
   it("does not put snapcompact HISTORY into the compact mark preview", () => {
     const marks = deriveMinimapMarks([{
       type: "compaction",

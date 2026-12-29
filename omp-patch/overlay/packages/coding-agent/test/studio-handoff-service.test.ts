@@ -32,6 +32,23 @@ test("handoff compacts the active session in the background while an existing re
 	expect(StudioHandoffService.running(session)).toBe(false);
 });
 
+test("save-only handoff writes the current branch as a native artifact without a model or a new session", async () => {
+	await using kit = new LeanSessionKit("studio-save-local-handoff-");
+	const cwd = kit.dir.path();
+	const manager = SessionManager.create(cwd, kit.dir.join("sessions"));
+	const session = await kit.start({ cwd, sessionManager: manager, toolNames: [], rules: [] });
+	const service = new StudioSessionPortabilityService(session);
+	const operation = { kind: "session.handoff.local.save", sessionId: session.sessionId } as const;
+	await expect(service.execute(operation)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+	manager.appendMessage({ role: "user", content: "Inspect the queue", timestamp: Date.now() });
+	const leaf = manager.getLeafId();
+	const { savedPath } = (await service.execute(operation)) as { savedPath: string };
+	expect(JSON.parse(await fs.readFile(savedPath, "utf8"))).toMatchObject({ cwd, requests: ["Inspect the queue"] });
+	expect(session.sessionId).toBe(operation.sessionId);
+	expect(manager.getLeafId()).toBe(leaf);
+	expect(session.isStreaming).toBe(false);
+});
+
 test("a local handoff creates a durable fresh session with only the edited brief", async () => {
 	await using kit = new LeanSessionKit("studio-local-handoff-");
 	const cwd = kit.dir.path();

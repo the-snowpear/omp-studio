@@ -7,7 +7,10 @@ import { RUNTIME_VIEW_KINDS } from "./generated/contracts/runtime-views";
 import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
 
 export function capabilityVersion(id: string): number {
+	if (id === "live.audio.prepare") return 2;
 	if (id === "turn.submit") return 4;
+	// A working question can override the session's default steering target once.
+	if (id === "btw.aside") return 2;
 	return id === "runtime.views.workbenchRead" || id === "composer.image.stage" || id.startsWith("dictation.") ? 2 : 1;
 }
 
@@ -23,7 +26,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"settings.approval",
 	"composer.predictions",
 	"composer.audio",
-	...WORKBENCH_OPERATION_KINDS.filter(kind => kind !== "live.audio.prepare" && kind !== "live.audio.start"),
+	...WORKBENCH_OPERATION_KINDS.filter(kind => kind !== "live.audio.start"),
 	...UPGRADE_OPERATION_KINDS,
 	"session.import.agy",
 	"runtime.pause",

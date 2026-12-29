@@ -125,9 +125,14 @@ test("paired devices survive Host restart, transfer control and revoke a live co
     ).status,
     202,
   );
+  const upload = { queryName: "composer.attachment.import", input: { name: "paste.md" } };
+  const owner = { ...first, "X-Studio-Control": taken.version };
+  assert.equal((await post(owner, "/api/v1/query", upload)).status, 200);
   const next = (await (await post(second, "/api/web/control")).json()) as {
     version: string;
   };
+  assert.equal((await post(owner, "/api/v1/query", upload)).status, 409);
+  assert.equal((await post(owner, "/api/v1/query", { queryName: "composer.preferences.get", input: {} })).status, 200);
   assert.equal(
     (
       await post(

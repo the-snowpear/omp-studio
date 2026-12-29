@@ -136,7 +136,25 @@ it("keeps the manual model ahead of an explicit Plan role and restores automatic
   expect(h.calls.some(call => ["session.model.set", "mode.plan.enter", "session.create"].includes(call.name))).toBe(false);
   editor.textContent = "inspect"; fireEvent.input(editor); fireEvent.keyDown(editor, { key: "Enter" });
   await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input.preferences)
-    .toMatchObject({ mode: "plan", model: "test/planner", manual: false }));
+    .toEqual({ mode: "plan", manual: false }));
+});
+
+it("does not freeze a YAML Plan model or its effort while a saved session is offline", async () => {
+  const models = createPreviewModelConfig(false);
+  const plan = { ...models.roles[0]!, id: "plan", alias: "@plan", primary: "test/shared", thinking: "low" };
+  const h = host(undefined, true, undefined, { models: { ...models, roles: [plan] } });
+  const workspace = new ConversationWorkspaceStore(localStorage);
+  workspace.open({ targetId: null, workspaceId: h.workspaceId, sessionId: "saved-session", threadId: "thread:saved-session" });
+  workspace.flush();
+  await mount(h.client);
+  fireEvent.click(screen.getByRole("button", { name: "Session Mode" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Plan\b/ }));
+  const editor = document.querySelector<HTMLElement>(".cw-main-conversation #composerInput")!;
+  editor.textContent = "inspect";
+  fireEvent.input(editor);
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.find(call => call.name === "conversation.submit")?.input.preferences)
+    .toEqual({ mode: "plan", manual: false }));
 });
 
 it("keeps drafts editable on older Hosts and never uses a fallback send", async () => {

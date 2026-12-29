@@ -20,9 +20,38 @@ export interface SettingsRegistryOption {
 	value: string;
 	label: string;
 	description?: string;
+	condition?: string;
+}
+
+export interface TextToolModelState {
+	key: string;
+	nativeOnly: boolean;
+	enabled: boolean;
+	override: boolean | null;
+	configured: boolean;
+	madeNativeCall: boolean;
+}
+
+export interface TextToolModelAction {
+	model: string;
+	action: "on" | "off" | "reset" | "status";
+}
+
+export interface SettingsDefaultReview {
+	current: SettingsRegistryValue;
+	next: SettingsRegistryValue;
 }
 
 export interface SettingsRegistryItem {
+	/** Absent on older runtimes; null means no model is selected. */
+	textToolModel?: TextToolModelState | null;
+	/** Only active, unacknowledged native changes are offered for review. */
+	defaultChange?: SettingsDefaultReview & {
+		about: string;
+		before: string;
+		now: string;
+		why: string;
+	};
 	id: string;
 	type: "boolean" | "enum" | "number" | "string" | "array" | "record" | "json";
 	tab: string;
@@ -63,12 +92,14 @@ export type SettingsRegistryOperation =
 			id: string;
 			value: SettingsRegistryValue;
 			scope: SettingsRegistryScope;
+			review?: SettingsDefaultReview;
 	  }
 	| {
 			kind: "settings.override.clear";
 			sessionId: string;
 			id: string;
 			scope?: SettingsRegistryScope;
+			review?: SettingsDefaultReview;
 	  };
 
 export interface SettingsRegistryResultMap {

@@ -15,7 +15,7 @@ export interface AgentModelInspection {
 }
 export type AgentModelOperation =
 	| { kind: "agent.model.inspect"; sessionId: string; agentId: string }
-	| { kind: "agent.model.set"; sessionId: string; agentId: string; model: string }
+	| { kind: "agent.model.set"; sessionId: string; agentId: string; model: string; expectedGeneration?: number }
 	| { kind: "agent.effort.set"; sessionId: string; agentId: string; effort: string };
 export interface AgentModelResultMap {
 	"agent.model.inspect": AgentModelInspection;

@@ -169,6 +169,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"session.speed.get",
 	"session.budget.get",
 	"session.warming.get",
+	"session.modelRoles.get",
 	"models.presets.list",
 	...SESSION_GUI_READ_KINDS,
 	"skillshare.status",

@@ -55,6 +55,7 @@ interface WorkingSpan {
 	sessionId: string;
 	topicId: string;
 	queue: AsideQuestion[];
+	handBack?: BtwSnapshot["handBack"];
 	replay: Message[];
 	prior?: BtwHistoryRecord;
 	active?: StudioBtwRecord;
@@ -89,7 +90,7 @@ export interface StudioBtwServiceOptions {
 	injectEnabled?: () => boolean;
 	sendInjection?: (text: string, sessionId: string, images?: ImageContent[], signal?: AbortSignal) => Promise<void>;
 	asideEnabled?: () => boolean;
-	returnQuestions?: (sessionId: string, pending: AsideQuestion[], stopped: boolean) => Promise<void>;
+	returnQuestions?: (sessionId: string, pending: AsideQuestion[], stopped: boolean) => Promise<"sent" | "held" | void>;
 	historyScope?: string;
 	idGenerator?: () => string;
 	tokenGenerator?: () => string;
@@ -484,8 +485,19 @@ export class StudioBtwService {
 		if (active?.status === "running" && this.#current === active) this.abort(active.ephemeralId);
 		// A complete block may still be waiting for admission. Never lose or duplicate its original question.
 		const handBack = async () => {
-			if (active && !(await active.delivery)) pending.unshift({ question: active.question, images: active.images });
-			if (pending.length) await this.#injectionOptions.returnQuestions?.(span.sessionId, pending, stopped);
+			if (active && !(await active.delivery)) {
+				pending.unshift({ question: active.question, images: active.images });
+				// Once the original is handed back, its failed action must not be offered for a second send.
+				this.#injections.delete(`${active.topicId}:${active.history?.length ?? 0}`);
+			}
+			if (!pending.length || !this.#injectionOptions.returnQuestions) return;
+			const publish = (state: "sending" | "sent" | "held") => {
+				span.handBack = { state, count: pending.length };
+				if (this.#current?.span === span) this.#emit(this.#current);
+			};
+			if (!stopped) publish("sending");
+			const outcome = await this.#injectionOptions.returnQuestions(span.sessionId, pending, stopped);
+			if (outcome) publish(outcome);
 		};
 		this.#track(handBack());
 	}
@@ -700,13 +712,7 @@ export class StudioBtwService {
 			const span = record.span;
 			if (span && this.#span === span && span.active === record) {
 				if (record.status !== "completed" || this.#saveError) {
-					const delivered = record.status === "failed" && record.delivery ? await record.delivery : false;
-					if (this.#span === span && span.active === record) {
-						span.active = undefined;
-						if (record.status === "failed" && !delivered)
-							span.queue.unshift({ question: record.question, images: record.images });
-						this.endWorkingSpan(true);
-					}
+					this.endWorkingSpan(true);
 				} else {
 					span.active = undefined;
 					const next = span.queue.shift();
@@ -788,6 +794,7 @@ export class StudioBtwService {
 		return {
 			...(injection && { injection: { ...injection, after: streaming?.after ?? injection.after } }),
 			...(record.span && { working: true as const, queued: record.span.queue.length }),
+			...(record.span?.handBack && { handBack: record.span.handBack }),
 			sessionId: record.originalSessionId,
 			topicId: record.topicId,
 			...(record.title ? { title: record.title } : {}),

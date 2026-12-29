@@ -549,7 +549,7 @@ export interface HostModelsService {
   writeRoles(input: ModelRolesWriteInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   createRole(input: ModelRoleCreateInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   deleteRole(input: { readonly roleId: string }): ConfigWriteResult | Promise<ConfigWriteResult>;
-  setRoleStorage(input: { readonly storage: "global" | "project" }): ConfigWriteResult | Promise<ConfigWriteResult>;
+  setRoleStorage(input: { readonly storage: import("@omp-studio/client-contract").ModelRoleStorage }): ConfigWriteResult | Promise<ConfigWriteResult>;
   setFallback(input: ModelFallbackSetInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   setProviderOrder(input: { readonly order: ReadonlyArray<string> }): ConfigWriteResult | Promise<ConfigWriteResult>;
   writeModelsYml(input: { readonly fallbackImageCountBudget: number | "off" | null; readonly expectedHash?: string } | {

@@ -18,6 +18,8 @@ import { DeferredProjectionStore, type ProjectionScope, type DurableProjection }
 import { fitTranscriptFrame, transcriptEncodedBytes, toolUpdateFrames } from "../generated/contracts/transcript-budget";
 import { turnLatencyFromMessage, type ToolProjection } from "../generated/contracts/conversation";
 import { compactionMetadata } from "./conversation-metadata";
+import { completedCompactionMethod, getCompactionPresentation } from "../../session/compaction/presentation";
+import { findCompactMode } from "../../session/compaction/registry";
 import {
 	IDLE_COMPACTION_MARKER_MESSAGE_TYPE,
 	isIdleCompactionMarkerInfo,
@@ -127,6 +129,7 @@ type PendingDelta = {
 	messageId: string;
 	blockId: string;
 	blockType: "text" | "thinking";
+	titles?: true;
 	delta: string;
 };
 
@@ -172,7 +175,10 @@ type OpenMessage = {
 	role: ConversationRole;
 	createdAt: string;
 	parentId: string | null;
-	blocks: Map<string, { blockType: "text" | "thinking"; text: string; bytes: number; truncated: boolean }>;
+	blocks: Map<
+		string,
+		{ blockType: "text" | "thinking"; titles?: true; text: string; bytes: number; truncated: boolean }
+	>;
 	toolCalls: Map<string, Extract<ConversationContentBlock, { type: "toolCall" }>>;
 	rawReplyArgs: Map<string, string>;
 	completed: boolean;
@@ -494,11 +500,8 @@ export class ConversationLiveProjector {
 				this.#onToolEnd(event);
 				return;
 			case "manual_compaction_start":
-				this.#clearArgsPreviews();
-				this.#onCompactionStart("compact", event.studioEntryId);
-				return;
 			case "auto_compaction_start":
-				this.#onCompactionStart(event.action, event.studioEntryId);
+				this.#onCompactionStart(event);
 				return;
 			case "manual_compaction_end":
 			case "auto_compaction_end":
@@ -564,15 +567,17 @@ export class ConversationLiveProjector {
 		this.#openAssistantId = undefined;
 	}
 
-	#onAgentEnd(): void {
+	#onAgentEnd(aborted = this.#turnAborted): void {
+		if (this.#turnCompleted) return;
 		this.#clearArgsPreviews();
 		this.#confirmPending();
 		this.#flushPending(true);
 		const turnId = this.#ensureTurnId();
 		this.#continuationPending = false;
-		if (this.#turnAborted) {
+		this.#turnAborted = aborted;
+		if (aborted) {
 			this.#emit({ kind: "conversation.turn.aborted", sessionId: this.#sessionId, turnId });
-		} else if (!this.#turnCompleted) {
+		} else {
 			this.#emit({ kind: "conversation.turn.completed", sessionId: this.#sessionId, turnId });
 		}
 		this.#turnCompleted = true;
@@ -672,14 +677,20 @@ export class ConversationLiveProjector {
 			this.#clearArgsPreviews(open);
 			return;
 		}
-		if (stream.type === "text_delta" || stream.type === "thinking_delta") {
-			const blockType = stream.type === "text_delta" ? "text" : "thinking";
-			this.#appendDelta(open, stream.contentIndex, blockType, stream.delta);
-			return;
-		}
-		if (stream.type === "text_end" || stream.type === "thinking_end") {
-			const blockType = stream.type === "text_end" ? "text" : "thinking";
-			const block = message.content[stream.contentIndex];
+		if (
+			stream.type === "text_delta" ||
+			stream.type === "thinking_delta" ||
+			stream.type === "text_end" ||
+			stream.type === "thinking_end"
+		) {
+			const blockType = stream.type === "text_delta" || stream.type === "text_end" ? "text" : "thinking";
+			const block = stream.partial.content[stream.contentIndex];
+			if (blockType === "thinking" && block?.type !== "thinking") return;
+			const titles = blockType === "thinking" && block?.type === "thinking" && block.titles === true;
+			if (stream.type === "text_delta" || stream.type === "thinking_delta") {
+				this.#appendDelta(open, stream.contentIndex, blockType, stream.delta, titles);
+				return;
+			}
 			const final = stream.content;
 			const text =
 				typeof final === "string"
@@ -691,10 +702,12 @@ export class ConversationLiveProjector {
 							: "";
 			const blockId = this.#blockId(open.messageId, stream.contentIndex, blockType);
 			const sanitized = sanitizePublicText(text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-			if ((open.blocks.get(blockId)?.text ?? "") !== sanitized.text) {
+			const buffered = open.blocks.get(blockId);
+			if ((buffered?.text ?? "") !== sanitized.text || !!buffered?.titles !== titles) {
 				this.#pending.delete(`${open.messageId}:${blockId}`);
 				open.blocks.set(blockId, {
 					blockType,
+					...(titles && { titles: true }),
 					text: sanitized.text,
 					bytes: utf8ByteLength(sanitized.text),
 					truncated: sanitized.truncated,
@@ -706,6 +719,7 @@ export class ConversationLiveProjector {
 					messageId: open.messageId,
 					blockId,
 					blockType,
+					...(titles && { titles: true }),
 					delta: sanitized.text,
 					updateMode: "replace",
 				} as ConversationRuntimeEvent);
@@ -1113,13 +1127,24 @@ export class ConversationLiveProjector {
 		});
 	}
 
-	#onCompactionStart(action: string, entryId?: string): void {
+	#onCompactionStart(
+		event: Extract<AgentSessionEvent, { type: "auto_compaction_start" | "manual_compaction_start" }>,
+	): void {
+		const manual = event.type === "manual_compaction_start";
+		const background = manual && event.mode && findCompactMode(event.mode)?.background;
+		// Foreground manual compaction aborts with the agent listener detached. Record
+		// that boundary even for replay, where completion replaces the start event.
+		if (manual && !background && this.#turnId !== undefined) this.#onAgentEnd(true);
 		this.#releaseOpenCompaction();
-		this.#openCompactionId = entryId ?? this.#reserveCompactionId();
+		this.#openCompactionId = event.studioEntryId ?? this.#reserveCompactionId();
 		this.#emit({
 			kind: "conversation.compaction.started",
 			sessionId: this.#sessionId,
-			action,
+			source: manual ? "manual" : "auto",
+			...(background && { background: true as const }),
+			action: manual
+				? (event.mode ?? "compact")
+				: (event.studioCompaction?.method ?? getCompactionPresentation(event)?.method ?? event.action),
 		});
 	}
 
@@ -1147,6 +1172,14 @@ export class ConversationLiveProjector {
 			this.#options.lookupPersistedCompactionId?.({ summary: result.summary }) ??
 			this.#reserveCompactionId();
 		this.#openCompactionId = undefined;
+		const facts = event.studioCompaction ?? getCompactionPresentation(event);
+		const method = facts
+			? facts.method
+			: completedCompactionMethod(
+					result,
+					this.#options.persistedCompactionMethod?.(itemId) ?? ("action" in event ? event.action : undefined),
+				);
+		const trigger = marker?.trigger ?? facts?.trigger;
 		const completed: Extract<ConversationRuntimeEvent, { kind: "conversation.compaction.completed" }> = {
 			kind: "conversation.compaction.completed",
 			sessionId: this.#sessionId,
@@ -1154,10 +1187,8 @@ export class ConversationLiveProjector {
 			item: {
 				kind: "compaction",
 				...compactionMetadata(
-					marker?.method ??
-						this.#options.persistedCompactionMethod?.(itemId) ??
-						("action" in event ? event.action : undefined),
-					marker ? marker.trigger === "cold-resume" : undefined,
+					marker?.method ?? method,
+					trigger === undefined ? undefined : trigger === "cold-resume",
 				),
 				itemId,
 				parentId: this.#lastItemId,
@@ -1209,10 +1240,17 @@ export class ConversationLiveProjector {
 		this.#emit(notice);
 	}
 
-	#appendDelta(open: OpenMessage, contentIndex: number, blockType: "text" | "thinking", delta: string): void {
+	#appendDelta(
+		open: OpenMessage,
+		contentIndex: number,
+		blockType: "text" | "thinking",
+		delta: string,
+		titles: boolean,
+	): void {
 		if (delta.length === 0) return;
 		const blockId = this.#blockId(open.messageId, contentIndex, blockType);
 		const existing = open.blocks.get(blockId) ?? { blockType, text: "", bytes: 0, truncated: false };
+		if (titles) existing.titles = true;
 		if (existing.truncated) return;
 		const remaining = CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES - existing.bytes;
 		const accepted = sanitizePublicText(delta, remaining, "");
@@ -1231,6 +1269,7 @@ export class ConversationLiveProjector {
 				messageId: open.messageId,
 				blockId,
 				blockType,
+				...(existing.titles && { titles: true }),
 				delta: accepted.text,
 			});
 		}
@@ -1245,7 +1284,11 @@ export class ConversationLiveProjector {
 		for (const block of open.blocks.values()) {
 			const sanitized = sanitizePublicText(block.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
 			if (sanitized.text.length === 0 && !sanitized.truncated) continue;
-			const item: ConversationContentBlock = { type: block.blockType, text: sanitized.text };
+			const item: ConversationContentBlock = {
+				type: block.blockType,
+				text: sanitized.text,
+				...(block.titles && { titles: true as const }),
+			};
 			if (block.truncated || sanitized.truncated) {
 				item.truncated = true;
 				item.omissions = { [block.blockType]: { state: "unavailable", reason: "source_missing" } };
@@ -1278,7 +1321,12 @@ export class ConversationLiveProjector {
 		for (const block of message.content) {
 			if (block.type === "text" || block.type === "thinking") {
 				const text = shortenHomePath(block.type === "text" ? block.text : block.thinking);
-				if (text) content.push({ type: block.type, text });
+				if (text)
+					content.push({
+						type: block.type,
+						text,
+						...(block.type === "thinking" && block.titles === true && { titles: true as const }),
+					});
 				continue;
 			}
 			if (block.type === "toolCall") {
@@ -1579,15 +1627,7 @@ export class ConversationLiveProjector {
 		while (remaining.length > 0) {
 			const chunk = utf8ByteLength(remaining) <= max ? remaining : sanitizePublicText(remaining, max).text;
 			if (chunk.length === 0) break;
-			this.#emit({
-				kind: "conversation.message.delta",
-				sessionId: pending.sessionId,
-				turnId: pending.turnId,
-				messageId: pending.messageId,
-				blockId: pending.blockId,
-				blockType: pending.blockType,
-				delta: chunk,
-			});
+			this.#emit({ kind: "conversation.message.delta", ...pending, delta: chunk });
 			if (chunk === remaining) break;
 			remaining = remaining.slice(chunk.length);
 		}

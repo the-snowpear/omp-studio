@@ -1,4 +1,3 @@
-import { WrappedDialog } from "../usage/WrappedDialog";
 import { NEXT_MODE_KEY } from "../composer/turnSettings";
 import { supportsWorkbenchReads } from "../workbenchRead";
 import { CHAT_WORKSPACE_ID, type ChatSystemPromptConfig, type SessionKind } from "@omp-studio/client-contract";
@@ -680,7 +679,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     setOmpMenuOpen((value) => (value ? false : value));
   }, [scope, railCollapsed]);
   const [dialog, setDialog] = useOwnerState<ShellDialog | null>(scope, null);
-  const [wrappedYear, setWrappedYear] = useOwnerState<string | null>(scope, null);
   /** 归档确认仅在偏好开启且不处于共享免提示期时显示。 */
   const [archivePending, setArchivePending] = useOwnerState<ArchivePending | null>(scope, null);
   const [archiveSuppressChecked, setArchiveSuppressChecked] = useOwnerState(scope, true);
@@ -1293,8 +1291,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     preloadPage(next);
     if (!previewMode.preview) {
       if (next === "model-config") secondaryRead(modelClient, "models.get", {
-        workspaceId: modelConnection.workspaceId, sessionId: modelConnection.sessionId, locale: resolvedLanguage, key: modelConnection.runtimeStatus === "connected",
-      }, {}).preload();
+        workspaceId: modelConnection.workspaceId, sessionId: modelConnection.sessionId, locale: resolvedLanguage, key: [modelConnection.runtimeStatus === "connected", modelConnection.modelCatalogRevision],
+      }, { revalidate: true }).preload();
       if (next === "capabilities") secondaryRead(client, "skills.get", {
         workspaceId: contextWorkspaceId, sessionId: snapshot?.sessionId, locale: resolvedLanguage,
       }, {}).preload();
@@ -1328,7 +1326,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     });
     setTrailAt((value) => Math.min(value + 1, TRAIL_MAX - 1));
     return true;
-  }, [scope, onRoute, trail, trailAt, state.model.workspaces, previewMode.preview, modelClient, modelConnection.workspaceId, modelConnection.sessionId, modelConnection.runtimeStatus, client, contextWorkspaceId, snapshot?.sessionId, resolvedLanguage, hubRuntimeConnected, capabilities]);
+  }, [scope, onRoute, trail, trailAt, state.model.workspaces, previewMode.preview, modelClient, modelConnection.workspaceId, modelConnection.sessionId, modelConnection.runtimeStatus, modelConnection.modelCatalogRevision, client, contextWorkspaceId, snapshot?.sessionId, resolvedLanguage, hubRuntimeConnected, capabilities]);
   useEffect(() => {
     if (mdi && !mdi.active) return;
     const reveal = (event: Event) => { (event as CustomEvent<{ accepted: boolean }>).detail.accepted = go("workbench"); };
@@ -2147,9 +2145,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     }));
   }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t, reuseEmptyDraft, executionTarget.id, newPureChat, chatAvailable, pureChat, state.model.workspaces, expandProject]);
 
-  const wrappedAvailable = previewMode.preview || (runtime?.status === "connected" && snapshot?.sessionId && can("stats.wrapped.read"));
   const applySlashUi = (ui: SlashNativeUi, args?: string): void => {
-    if (ui === "wrapped") { setWrappedYear(args ?? ""); return; }
     if (ui === "settings") { go("settings"); return; }
     if (ui === "model-config") { go("model-config"); return; }
     if (ui === "capabilities-mcp") { setCapIntent("mcp"); go("capabilities"); return; }
@@ -3736,7 +3732,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           <DeferredPanel key={pageRoute}>
           {pageRoute === "home" ? (
             <HomePage
-              {...(wrappedAvailable ? { onOpenWrapped: () => setWrappedYear("") } : {})}
               {...(chatAvailable ? { onNewPureChat: newPureChat } : {})}
               {...(runtime ? { runtime } : {})}
               {...(snapshot ? { snapshot } : {})}
@@ -3828,7 +3823,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           ) : pageRoute === "evaluation" ? (
             <EvaluationPage intent={evaluationIntent} onOpenModels={() => go("model-config")} onOpenDiagnostics={() => go("diagnostics")} client={client} sessionId={snapshot?.sessionId} workspaceId={hubWorkspaceId} available={hubRuntimeConnected} capabilities={capabilities} />
           ) : pageRoute === "model-config" ? (
-            <ModelConfigPage capabilities={modelClient === client ? capabilities : modelConnection.capabilities} key={mcNonce} client={modelClient} sessionId={modelConnection.sessionId} workspaceId={modelConnection.workspaceId} runtimeAvailable={modelConnection.runtimeStatus === "connected"} />
+            <ModelConfigPage modelCatalogRevision={modelConnection.modelCatalogRevision} capabilities={modelClient === client ? capabilities : modelConnection.capabilities} key={mcNonce} client={modelClient} sessionId={modelConnection.sessionId} workspaceId={modelConnection.workspaceId} runtimeAvailable={modelConnection.runtimeStatus === "connected"} />
           ) : pageRoute === "statistics" ? (
             <StatisticsPage workspaceId={contextWorkspaceId} sessionId={snapshot?.sessionId} client={client}/>
           ) : pageRoute === "settings" ? (
@@ -3837,7 +3832,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
               onDictationModels={() => { setModelConfigIntent({ tab: "roles", role: "dictation" }); go("model-config"); }}
               onOpenModels={(tab) => { setModelConfigIntent({ tab }); go("model-config"); }}
               onOpenWorktree={openManagedWorktree}
-              nativeContext={{ sessionId: snapshot?.sessionId, available: hubRuntimeConnected, capabilities }}
+              nativeContext={{ sessionId: snapshot?.sessionId, sessionKind: snapshot?.sessionKind, available: hubRuntimeConnected, capabilities }}
               memoryTargetId={executionTarget.id}
               client={client}
               key={settingsNonce}
@@ -4087,11 +4082,6 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
           onConfirm={deleteManagedArtifacts => { void sessionAction(() => confirmSidebarDelete(deleteManagedArtifacts)); }}
           onCancel={() => { if (!sidebarDeleteBusy.current) setSidebarDelete(null); }}
         />
-      ) : null}
-      {wrappedYear !== null && (!mdi || mdi.active) ? (
-        <WrappedDialog key={`${previewMode.preview}:${snapshot?.sessionId}`} client={client}
-          sessionId={wrappedAvailable ? snapshot?.sessionId : undefined}
-          initialYear={wrappedYear} onClose={() => setWrappedYear(null)} />
       ) : null}
       {dialog ? (
         <div className="modal-backdrop" role="presentation" onMouseDown={() => setDialog(null)}>

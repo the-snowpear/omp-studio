@@ -1,7 +1,7 @@
 import { currentSessionSpeed, preferredSessionSpeed } from "./session-speed";
 import { StudioDomainError } from "../domain-error";
 import { cfgTaskAgentModelOverrides } from "../../task/settings";
-import { splitCliModelSpeed } from "../../config/model-resolver";
+import { resolveConfiguredModelPatterns, splitCliModelSpeed } from "../../config/model-resolver";
 import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../../config/model-selector";
 import type { ModelSpeed } from "../../config/service-tier";
 import { runtimeText } from "../locale";
@@ -9,7 +9,7 @@ import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { AgentSession } from "../../session/agent-session";
 import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
-import { AUTO_THINKING, parseConfiguredThinkingLevel } from "../../thinking/levels";
+import { parseConfiguredThinkingLevel, resolveConfiguredThinkingLevel } from "../../thinking/levels";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 
 export class StudioModelControlError extends StudioDomainError {
@@ -91,7 +91,7 @@ export class StudioModelControlService {
 
 	/** Resolve before mutating the session. A Plan role is temporary, a manual choice belongs to this session. */
 	async applyForTurn(selector: string | undefined, thinking: string | undefined, temporary: boolean) {
-		const selection = selector ? await this.#resolve(selector) : undefined;
+		const selection = selector ? await this.#resolve(selector, temporary) : undefined;
 		const level = thinking === undefined ? selection?.thinking : this.#parseLevel(thinking);
 		if (this.session.isStreaming || this.session.isCompacting)
 			throw new StudioModelControlError("COMMAND_BLOCKED", "The session is busy");
@@ -99,10 +99,22 @@ export class StudioModelControlService {
 		const model = selection?.model;
 		const current = this.session.model;
 		if (model && (current?.provider !== model.provider || current.id !== model.id)) {
-			if (temporary) await this.session.setModelTemporary(model, level, { ephemeral: true });
+			if (temporary)
+				await this.session.setModelTemporary(model, level, {
+					ephemeral: true,
+					...(selection?.speed && { speed: selection.speed }),
+				});
 			else await this.#commit({ ...selection, ...(level && { thinking: level }) });
-		} else if (level !== undefined && level !== this.session.configuredThinkingLevel())
-			this.session.setThinkingLevel(level);
+		} else {
+			if (level !== undefined && level !== this.session.configuredThinkingLevel())
+				this.session.setThinkingLevel(level);
+			if (selection?.speed && !this.session.setModelSpeed(selection.speed)) {
+				throw new StudioModelControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("当前模型不支持所选服务档位", "The current model does not support this speed"),
+				);
+			}
+		}
 		this.#pending = undefined;
 		this.#notifyChanged();
 	}
@@ -125,7 +137,10 @@ export class StudioModelControlService {
 	setThinking(level: string): StudioModelState {
 		const parsed = this.#parseLevel(level);
 		if ((this.#pending?.model ?? this.session.model) === undefined) {
-			throw new StudioModelControlError("COMMAND_BLOCKED", "No model is selected for this session");
+			throw new StudioModelControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("请先为会话选择模型", "Select a model for this session first"),
+			);
 		}
 		if (this.#shouldDefer()) {
 			this.#pending =
@@ -251,21 +266,16 @@ export class StudioModelControlService {
 	}
 
 	#project(model: Model, level: ConfiguredThinkingLevel): StudioModelState {
-		const configuredThinking = String(level);
-		if (level === AUTO_THINKING) {
-			const live = this.session.thinkingLevel;
-			return live === undefined
-				? { ...this.#identity(model), configuredThinking }
-				: { ...this.#identity(model), thinking: String(live), configuredThinking };
-		}
-		if (level === ThinkingLevel.Off) {
-			return { ...this.#identity(model), configuredThinking };
-		}
-		return { ...this.#identity(model), thinking: String(level), configuredThinking };
+		const effective = resolveConfiguredThinkingLevel(model, level);
+		return {
+			...this.#identity(model),
+			configuredThinking: level,
+			...(effective && effective !== ThinkingLevel.Off ? { thinking: effective } : {}),
+		};
 	}
 
 	/** Accept the canonical `provider/id` selector plus a bare model id, like `/model`. */
-	async #resolve(selector: string): Promise<PendingSessionPreference & { model: Model }> {
+	async #resolve(selector: string, fromRole = false): Promise<PendingSessionPreference & { model: Model }> {
 		const wanted = selector.trim();
 		if (wanted.length === 0) throw new StudioModelControlError("INVALID_ARGUMENT", "Model selector is empty");
 		const resolve = (available: readonly Model[]): (PendingSessionPreference & { model: Model }) | undefined => {
@@ -275,19 +285,23 @@ export class StudioModelControlService {
 						`${model.provider}/${model.id}`.toLowerCase() === value.toLowerCase() ||
 						model.id.toLowerCase() === value.toLowerCase(),
 				);
-			const literal = find(wanted);
-			if (literal) return { model: literal };
-			const speed = splitCliModelSpeed(wanted, available);
-			const base = find(speed.base);
-			const thinking = base ? undefined : splitThinkingSuffix(speed.base, -1, MAX_THINKING_SUFFIX_OPTIONS);
-			const model = base ?? find(thinking?.base ?? speed.base);
-			return model
-				? {
+			const patterns = fromRole ? resolveConfiguredModelPatterns(wanted, this.session.settings) : [wanted];
+			for (const pattern of patterns) {
+				const literal = find(pattern);
+				if (literal) return { model: literal };
+				const speed = splitCliModelSpeed(pattern, available);
+				const base = find(speed.base);
+				const thinking = base ? undefined : splitThinkingSuffix(speed.base, -1, MAX_THINKING_SUFFIX_OPTIONS);
+				const model = base ?? find(thinking?.base ?? speed.base);
+				if (model) {
+					return {
 						model,
 						...(speed.speed ? { speed: speed.speed } : {}),
 						...(thinking?.level ? { thinking: thinking.level } : {}),
-					}
-				: undefined;
+					};
+				}
+			}
+			return undefined;
 		};
 		let match = resolve(this.session.getAvailableModels());
 		if (match === undefined && this.session.modelRegistry !== undefined) {

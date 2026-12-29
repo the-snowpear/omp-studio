@@ -595,6 +595,8 @@ export type ModelApiKind =
   | "google-vertex"
   | "google-decisions"
   | "nace-systemone"
+  | "ollama-systemone"
+  | "subq-systemone"
   | "antigravity-acp"
   /* Single-purpose runner APIs: the model kind follows from the API. */
   | "openai-images"
@@ -830,10 +832,10 @@ export interface ModelRoleIssue {
   readonly detail: string;
 }
 
-export type ModelRoleStorage = "global" | "project";
+export type ModelRoleStorage = import("@omp-studio/studio-protocol").SessionModelRoleState["storage"];
 export type ModelFallbackRevertPolicy = "cooldown-expiry" | "never";
 
-/** Built-in or custom model role. `scope` is which config file currently owns the assignment. */
+/** Role assignment owner. Session assignments are projected only in the owning view, never in models.get. */
 export interface ModelRoleRecord {
   readonly id: string;
   readonly alias: string;
@@ -851,6 +853,7 @@ export interface AvailableModelRecord extends ModelExecutionMetadata {
   readonly source?: "registry";
   readonly providerType?: string;
   readonly supportsComputerUse?: boolean;
+  readonly supportsDoses?: boolean;
   readonly hostedImage?: boolean;
   readonly imageCountBudget?: number;
   readonly pricingStatus?: RuntimeModelPricingStatus;

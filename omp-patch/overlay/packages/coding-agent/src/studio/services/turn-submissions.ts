@@ -54,6 +54,17 @@ function receipt(manager: SessionManager, id: string): Receipt | undefined {
 	return;
 }
 
+/** Only a still-admitted steer can be withdrawn. Never supersede a written user row. */
+export function releaseRemovedSubmission(
+	session: StudioHostRuntime["session"],
+	sessionId: string,
+	id: string,
+): boolean {
+	const manager = session.sessionManager;
+	if (manager.getSessionId() !== sessionId || receipt(manager, id)) return false;
+	return active.get(session)?.delete(JSON.stringify([sessionId, id])) ?? false;
+}
+
 // Key order and transient upload ids are not prompt content. The dispatcher
 // resolves staged images before hashing. Only the digest reaches the journal.
 function digest(value: object): string {

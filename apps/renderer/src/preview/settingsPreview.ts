@@ -9,6 +9,7 @@
 import { useCallback, useState } from "react";
 
 import { getAppSettings, type AppSettings } from "../settings/appSettings";
+import { usePreviewMode } from "./PreviewContext";
 import { setPreviewArchiveConfirmation, usePreviewArchiveConfirmation } from "./archiveConfirmationPreview";
 import type { RuntimeDemoApi } from "../settings/tabs";
 import type { UpdatePrefs } from "../settings/updates";
@@ -94,7 +95,7 @@ export const PREVIEW_RUNTIME_SETTINGS: Readonly<Record<string, string | boolean>
   "providers.unexpectedStopModel": "online",
   extendedContext: true,
   "compaction.asyncEnabled": true,
-  "compaction.methodOrder": "remote,snapcompact,handoff,shake,soft",
+  "compaction.methodOrder": "remote,handoff,snapcompact,spotlight,shake,smolscan,soft",
   "providers.openai-codex.codeMode": "off",
   "plan.autosave": true,
   "plan.autosaveDir": ".omp/plans/",
@@ -121,15 +122,18 @@ export function usePreviewAppSettings(): {
   patch: (next: Partial<AppSettings>) => void;
 } {
   const confirmBeforeArchive = usePreviewArchiveConfirmation();
+  const { language, setLanguage } = usePreviewMode();
   const [app, setApp] = useState<AppSettings>(() => {
     const appearance = getAppSettings();
     return { ...PREVIEW_APP_SETTINGS, theme: appearance.theme, density: appearance.density, language: appearance.language };
   });
   const patch = useCallback((next: Partial<AppSettings>) => {
     if (next.confirmBeforeArchive !== undefined) setPreviewArchiveConfirmation(next.confirmBeforeArchive);
-    setApp((previous) => ({ ...previous, ...next }));
-  }, []);
-  return { app: { ...app, confirmBeforeArchive }, patch };
+    const { language: nextLanguage, ...rest } = next;
+    if (nextLanguage !== undefined) setLanguage(nextLanguage);
+    setApp((previous) => ({ ...previous, ...rest }));
+  }, [setLanguage]);
+  return { app: { ...app, language: language ?? app.language, confirmBeforeArchive }, patch };
 }
 
 /** Runtime 设置的演示读写面。 */

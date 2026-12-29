@@ -37,7 +37,8 @@ function userMessage(text: string) {
 function assistantMessage(
 	content: Array<
 		| { type: "text"; text: string }
-		| { type: "thinking"; thinking: string }
+		| { type: "thinking"; thinking: string; titles?: boolean; thinkingSignature?: string }
+		| { type: "redactedThinking"; data: string }
 		| { type: "toolCall"; id: string; name: string; arguments: Record<string, unknown> }
 	>,
 ) {
@@ -197,6 +198,28 @@ describe("StudioSessionTranscriptService", () => {
 		expect(page.headCursor.length).toBeGreaterThan(0);
 		expect(service.read({ cursor: page.headCursor }).items).toEqual([]);
 		expect(parseConversationTranscriptPage(page).headCursor).toBe(page.headCursor);
+	});
+
+	test("replays only public thinking titles without signatures or redacted payloads", () => {
+		using tempDir = TempDir.createSync("@omp-studio-transcript-titles-");
+		const manager = SessionManager.create(tempDir.path(), tempDir.path());
+		manager.appendMessage(
+			assistantMessage([
+				{
+					type: "thinking",
+					thinking: "Comparing files\nChecking types",
+					titles: true,
+					thinkingSignature: "private-signature",
+				},
+				{ type: "redactedThinking", data: "private-payload" },
+				{ type: "thinking", thinking: "Ordinary summary" },
+			]),
+		);
+		const [item] = serviceFor(manager).read().items;
+		expect(item?.kind === "message" && item.content).toEqual([
+			{ type: "thinking", text: "Comparing files\nChecking types", titles: true },
+			{ type: "thinking", text: "Ordinary summary" },
+		]);
 	});
 
 	test("maps user and assistant multi-block messages with stable SessionEntry ids", () => {

@@ -21,6 +21,10 @@ import { callSessionTool, type JsStatusEvent } from "../src/eval/js/tool-bridge"
 import { Settings } from "../src/config/settings";
 import type { ToolSession } from "../src/tools";
 import type { AgentSession } from "../src/session/agent-session";
+import { AgentRegistry } from "../src/registry/agent-registry";
+import { createStudioAgentServices } from "../src/studio/host/agent-adapters";
+import { runtimeText } from "../src/studio/locale";
+import { StudioInteractionGateway } from "../src/studio/services/interaction-port";
 import { inspectStudioJob } from "../src/studio/services/job-inspect";
 import { projectActionsWatch } from "../src/studio/services/job-actions";
 
@@ -99,7 +103,6 @@ function job(id: string, overrides: Partial<AsyncJob> = {}): AsyncJob {
 function fixture(options: { confirm?: boolean; confirmationGate?: StudioJobConfirmationGate } = {}) {
 	const jobs = new Map<string, AsyncJob>();
 	const cancelled: string[] = [];
-	const abortedAgents: string[] = [];
 	const port: StudioJobsPort = {
 		getJob: id => jobs.get(id),
 		getRunningJobs: () => [...jobs.values()].filter(candidate => candidate.status === "running"),
@@ -129,20 +132,16 @@ function fixture(options: { confirm?: boolean; confirmationGate?: StudioJobConfi
 		{ get: id => registry.get(id) },
 		{
 			confirmationGate: options.confirmationGate ?? (async () => options.confirm ?? true),
-			abortAgent: {
-				abortAgent: async id => {
-					abortedAgents.push(id);
-				},
-			},
 			summaryLimit: 32,
 		},
 	);
-	return { service, jobs, cancelled, abortedAgents, port };
+	return { service, jobs, cancelled, port };
 }
 
 describe("StudioJobService job tree and widgets", () => {
 	test("an & child streams its journal into the strip and inspector, then keeps only the owner's delivered tail", async () => {
-		const manager = new AsyncJobManager({ consumedResultEvictionMs: 5 });
+		// Unspilled proc:// output stays available for the full retention window after consumption.
+		const manager = new AsyncJobManager({ retentionMs: 150, consumedResultEvictionMs: 5 });
 		const journal = new LineJournal();
 		const done = Promise.withResolvers<string>();
 		const changed = Promise.withResolvers<void>();
@@ -496,6 +495,38 @@ describe("native Actions on existing jobs", () => {
 });
 
 describe("WP-054 StudioJobService", () => {
+	test("extension job confirmation warns about permanent termination and denial leaves the turn running", async () => {
+		const h = fixture();
+		h.jobs.set("turn", job("turn", { extension: { id: "external" }, queued: true }));
+		h.jobs.set("shell", job("shell", { type: "bash", agentId: undefined }));
+		const prompts: string[] = [];
+		const interaction = new StudioInteractionGateway();
+		interaction.confirm = async ({ message }) => {
+			prompts.push(message);
+			return false;
+		};
+		const { agents, jobs } = createStudioAgentServices(
+			{ asyncJobManager: h.port } as unknown as AgentSession,
+			AgentRegistry.global(),
+			interaction,
+			{} as ToolSession,
+		);
+		try {
+			for (const jobId of ["turn", "shell"]) {
+				await expect(jobs.cancel({ jobId, expectedGeneration: 1, callerAgentId: "Main" })).rejects.toMatchObject({
+					code: "CONFIRMATION_DENIED",
+				});
+			}
+			expect(prompts[0]).toContain(
+				runtimeText("永久终止扩展代理 Worker", "permanently terminate extension agent Worker"),
+			);
+			expect(prompts[1]).not.toContain(runtimeText("永久终止", "permanently terminate"));
+			expect(h.cancelled).toEqual([]);
+		} finally {
+			agents.dispose();
+		}
+	});
+
 	test("keeps running and queued jobs visible when newer settled jobs fill the list", () => {
 		const h = fixture();
 		h.jobs.set("old-shell", job("old-shell", { type: "bash", agentId: undefined }));
@@ -527,7 +558,6 @@ describe("WP-054 StudioJobService", () => {
 		expect(await outcome).toMatchObject({ code: "JOB_GENERATION_CONFLICT" });
 		expect(replacement.status).toBe("running");
 		expect(h.cancelled).toEqual([]);
-		expect(h.abortedAgents).toEqual([]);
 	});
 
 	test("lists bounded owner-scoped DTOs without native handles", () => {
@@ -541,10 +571,12 @@ describe("WP-054 StudioJobService", () => {
 		expect(JSON.stringify(rows)).not.toContain("promise");
 	});
 
-	test("cancels with generation CAS, owner filter, confirmation, and agent cleanup", async () => {
+	test("cancels only the confirmed queued job, leaving the worker's other turn alone", async () => {
 		const h = fixture();
-		h.jobs.set("j1", job("j1"));
+		h.jobs.set("j1", job("j1", { queued: true }));
+		h.jobs.set("Worker-t2", job("Worker-t2"));
 		const snapshot = h.service.get("j1");
+		expect(snapshot.status).toBe("queued");
 		const result = await h.service.cancel({
 			jobId: "j1",
 			expectedGeneration: snapshot.generation,
@@ -552,7 +584,25 @@ describe("WP-054 StudioJobService", () => {
 		});
 		expect(result).toMatchObject({ outcome: "cancelled", snapshot: { status: "cancelled" } });
 		expect(h.cancelled).toEqual(["j1"]);
-		expect(h.abortedAgents).toEqual(["Worker"]);
+		expect(h.service.get("Worker-t2").status).toBe("running");
+	});
+
+	test("accepts fresh worker proxies for the same job but fences same-millisecond replacements", async () => {
+		const h = fixture();
+		h.port.getJob = id => ({ ...h.jobs.get(id)! });
+		h.jobs.set(
+			"Worker-t2",
+			job("Worker-t2", {
+				latestDetails: { progress: [{ id: "Worker", stage: "follow-up", completionPercent: 64 }] },
+			}),
+		);
+		expect(h.service.get("Worker-t2")).toMatchObject({ stage: "follow-up", completionPercent: 64 });
+		h.jobs.set("Worker-t2", job("Worker-t2", { generation: 2 }));
+		const request = { jobId: "Worker-t2", callerAgentId: "Main", expectedGeneration: 1 };
+		await expect(h.service.cancel(request)).rejects.toMatchObject({ code: "JOB_GENERATION_CONFLICT" });
+		expect(h.cancelled).toEqual([]);
+		await h.service.cancel({ ...request, expectedGeneration: 2 });
+		expect(h.cancelled).toEqual(["Worker-t2"]);
 	});
 
 	test("rejects stale generations and cross-owner cancellation", async () => {

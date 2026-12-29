@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { AppLanguage } from "../settings/appSettings";
+import { I18nProvider } from "../i18n";
 import { resetPreviewUpdate } from "./updatePreview";
 import { closeAppUpdateDialog } from "../settings/updateDialogState";
 import {
@@ -18,6 +20,8 @@ export type PreviewModeValue = {
    */
   readonly marks: boolean;
   readonly setPreview: (next: boolean) => void;
+  readonly language: AppLanguage | undefined;
+  readonly setLanguage: (next: AppLanguage) => void;
 };
 
 const PreviewModeContext = createContext<PreviewModeValue>({
@@ -25,6 +29,8 @@ const PreviewModeContext = createContext<PreviewModeValue>({
   preview: false,
   marks: true,
   setPreview: () => undefined,
+  language: undefined,
+  setLanguage: () => undefined,
 });
 
 export function PreviewModeProvider({
@@ -39,6 +45,7 @@ export function PreviewModeProvider({
   const [stored, setStored] = useState(() => (forced ? true : (switchEnabled ? readStoredPreviewMode() : false)));
   const preview = forced || (switchEnabled ? stored : false);
   const marks = !previewMarksHidden();
+  const [language, setLanguage] = useState<AppLanguage>();
 
   useEffect(() => {
     document.documentElement.setAttribute("data-preview", preview ? "on" : "off");
@@ -51,13 +58,14 @@ export function PreviewModeProvider({
 
   const setPreview = useCallback((next: boolean) => {
     if (!switchEnabled) return;
+    if (!next) setLanguage(undefined);
     setStored(next);
     writeStoredPreviewMode(next);
   }, [switchEnabled]);
 
   const value = useMemo<PreviewModeValue>(
-    () => ({ enabled: switchEnabled, preview, marks, setPreview }),
-    [marks, preview, setPreview, switchEnabled],
+    () => ({ enabled: switchEnabled, preview, marks, setPreview, language, setLanguage }),
+    [marks, preview, setPreview, switchEnabled, language],
   );
 
   return <PreviewModeContext.Provider value={value}>{children}</PreviewModeContext.Provider>;
@@ -65,6 +73,12 @@ export function PreviewModeProvider({
 
 export function usePreviewMode(): PreviewModeValue {
   return useContext(PreviewModeContext);
+}
+
+/** Preview language switches stay in this window, without syncing a demo preference to Main. */
+export function WorkbenchLanguage({ children }: { children: ReactNode }) {
+  const { preview, language } = usePreviewMode();
+  return <I18nProvider {...(preview && language ? { forcedLanguage: language } : {})}>{children}</I18nProvider>;
 }
 
 /** Parked workspaces keep their own data source while the global switch changes. */

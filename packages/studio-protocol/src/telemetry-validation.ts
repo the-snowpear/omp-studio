@@ -67,7 +67,7 @@ function parseContext(value: unknown, path: string): NonNullable<SessionTelemetr
   }
   finiteNonNegative(input.percent, `${path}.percent`);
   booleanValue(input.anchored, `${path}.anchored`);
-  return input as NonNullable<SessionTelemetrySnapshot["context"]>;
+  return input as unknown as NonNullable<SessionTelemetrySnapshot["context"]>;
 }
 
 /** Disk and external probe boundary check; extra forward-compatible fields pass through. */

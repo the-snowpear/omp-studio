@@ -260,7 +260,7 @@ test("text/thinking terminal snapshots correct emitted deltas with replace", () 
 		const message = {
 			role: "assistant",
 			timestamp: 1,
-			content: [],
+			content: [blockType === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" }],
 			stopReason: "stop",
 		} as unknown as AssistantMessage;
 		projector.project({ type: "message_start", message });

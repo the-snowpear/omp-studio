@@ -1767,6 +1767,9 @@ test("session.model.set is queue-compatible during streaming and compacting", as
   }));
   await streaming.run(request({ kind: "session.model.set", selector: "anthropic/claude-opus-4-6" }), () => undefined);
   await streaming.run(request({ kind: "mode.plan.enter" }), () => undefined);
+  await streaming.run(request({ kind: "agent.stop", agentId: "worker", expectedGeneration: 2 }), () => undefined);
+  await streaming.run(request({ kind: "agent.model.inspect", agentId: "worker", sessionId: "session" }), () => undefined);
+  await streaming.run(request({ kind: "agent.model.set", agentId: "worker", sessionId: "session", model: "provider/model", expectedGeneration: 2 }), () => undefined);
 
   const compacting = new CommandArbiter(() => ({
     runtimeEpoch: epoch,

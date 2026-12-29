@@ -491,13 +491,46 @@ describe("ConversationStore", () => {
     expect(store.settleOpenTurns()).toBe(false);
   });
 
-  it("keeps an automatic compaction in its active turn", () => {
+  it.each([
+    { source: "manual", action: "soft" },
+    { source: "manual", action: "shake" },
+    { action: "compact" },
+  ] as const)("closes the old turn on foreground manual compaction ($action) without a terminal event", start => {
+    const { store, sessionId, frames } = create();
+    const owner = { ...item("owner", "assistant", ""), content: [{ type: "toolCall" as const, toolCallId: "read", toolName: "read" }] };
+    const turn = { sessionId, turnId: "old", messageId: owner.itemId };
+    store.hydrate({ items: [], headCursor: "head" as never, hasMoreBefore: false });
+    store.applyEvent({ kind: "conversation.message.completed", ...turn, item: owner });
+    store.applyEvent({ kind: "conversation.tool.started", ...turn, toolCallId: "read", toolName: "read", startedAt: "now" });
+    store.applyEvent({ kind: "conversation.tool.completed", ...turn, toolCallId: "read", completedAt: "later",
+      result: { type: "toolResult", toolCallId: "read", isError: false, output: "kept" } });
+    store.applyEvent({ kind: "conversation.compaction.started", sessionId, ...start });
+    frames.flush();
+    expect(subagentTurnRunning(store.getSnapshot().state)).toBe(false);
+    expect(store.getSnapshot().rows).toMatchObject([
+      { type: "assistant", segments: [{ tools: [{ status: "succeeded", result: { output: "kept" } }] }] },
+      { type: "compacting", action: start.action },
+    ]);
+    store.applyEvent({ kind: "conversation.compaction.completed", sessionId, aborted: false });
+    store.applyEvent(started(sessionId, "next", "next-turn"));
+    expect(store.settleOpenTurns()).toBe(true);
+    store.dispose();
+  });
+
+  it.each([
+    { action: "context-full" },
+    { action: "soft" },
+    { source: "auto", action: "soft" },
+    { source: "manual", action: "handoff", background: true },
+  ] as const)("keeps a non-interrupting compaction in its active turn ($action)", start => {
     const { store, sessionId, frames } = create();
     store.hydrate({ items: [], headCursor: "head" as never, hasMoreBefore: false });
     store.applyEvent(started(sessionId, "live"), 1);
     store.applyEvent(delta(sessionId, "live", "Working on the task"), 2);
-    store.applyEvent({ kind: "conversation.compaction.started", sessionId, action: "context-full" }, 3);
+    store.applyEvent({ kind: "conversation.compaction.started", sessionId, ...start }, 3);
+    store.applyEvent({ kind: "conversation.compaction.completed", sessionId, aborted: false }, 4);
     frames.flush();
+    expect(store.settleOpenTurns()).toBe(false);
     expect(subagentTurnRunning(store.getSnapshot().state)).toBe(true);
     expect(store.getSnapshot().state.liveMessages.live?.aborted).toBe(false);
     store.dispose();

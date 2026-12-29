@@ -11,7 +11,9 @@ import type {
 } from "@omp-studio/client-contract";
 import type {
   AccountQuotaWindow,
+  AccountResetOutcome,
   AccountResetPolicy,
+  AccountStatusEntry,
   AccountStatusResult,
   SessionOAuthAccountsReadModel,
   WorkbenchResultMap,
@@ -20,6 +22,32 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewAccountStatus, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+
+type ResetTarget = { accountId: string; provider: string; credentialId: number; creditId: string };
+
+function sourceLabel(account: AccountStatusEntry, zh: boolean) {
+  if (account.source === "ambient") return zh ? "环境身份" : "Ambient identity";
+  const labels = {
+    oauth: "OAuth", api_key: zh ? "已保存的 API 密钥" : "Stored API key",
+    login: zh ? "登录时保存的密钥" : "Login API key", config: zh ? "配置文件" : "Provider config",
+    runtime: zh ? "运行时覆盖" : "Runtime override", env: zh ? "环境变量" : "Environment",
+  };
+  const source = account.origin ? labels[account.origin] : account.source === "oauth" ? "OAuth" : zh ? "API 密钥" : "API key";
+  return account.envVar ? `${source} · ${account.envVar}` : source;
+}
+
+function resetMessage(outcome: AccountResetOutcome, zh: boolean) {
+  if (outcome.state === "redeemed") return zh ? "已使用一张重置券。" : "One saved reset was redeemed.";
+  if (outcome.state === "unknown") return zh ? "无法确认是否已扣券。请核对服务商余额，不要重复提交。" : "Spending is unconfirmed. Check the provider balance and do not resubmit.";
+  const reasons: Record<string, string> = {
+    offer_changed: zh ? "账户或券已变化。" : "The account or offer changed.",
+    fenced: zh ? "此账户近期已有兑换请求。" : "Another redemption was recently attempted on this account.",
+    already_redeemed: zh ? "这张券已兑换。" : "This credit was already redeemed.",
+    nothing_to_reset: zh ? "当前没有可重置的用量。" : "There is no usage to reset.",
+    credit_list_failed: zh ? "无法核对当前券余额。" : "The current balance could not be verified.",
+  };
+  return (zh ? "兑换未完成。" : "Redemption was not completed. ") + (reasons[outcome.code] ?? outcome.code);
+}
 
 export function AccountStatusPane({
   client,
@@ -45,6 +73,10 @@ export function AccountStatusPane({
   const supports = (id: string) => preview || available && capabilities?.capabilities.some(row => row.id === id && row.grade !== "unavailable") === true;
   const [open, setOpen] = useState(standalone);
   const [status, setStatus] = useState<AccountStatusResult>();
+  const canRedeem = preview || !!sessionId && supports("accounts.status.details") && supports("accounts.reset.redeem");
+  const [resetTarget, setResetTarget] = useState<ResetTarget>();
+  const [redemption, setRedemption] = useState<{ target: ResetTarget; outcome: AccountResetOutcome }>();
+  const spending = useRef<ResetTarget | null>(null);
   const [signOutWarning, setSignOutWarning] = useState<{ account: string; detail?: string; demo?: boolean }>();
   const [logoutTarget, setLogoutTarget] = useState<{
     id: string;
@@ -111,10 +143,14 @@ export function AccountStatusPane({
     setError(undefined);
     setLogoutTarget(undefined);
     setPolicyTarget(undefined);
+    setResetTarget(undefined);
+    setRedemption(undefined);
+    spending.current = null;
     logoutLock.current = false;
     policyLock.current = false;
   }, [client, preview, sessionId]);
   const load = async (refresh: boolean) => {
+    setResetTarget(undefined);
     if (!supports("accounts.status")) {
       setError({ operation: "unsupported" });
       return;
@@ -124,7 +160,7 @@ export function AccountStatusPane({
     setError(undefined);
     try {
       if (preview) {
-        setStatus(previewStatus);
+        setStatus(current => current ?? previewStatus);
         return;
       }
       const status = await readWorkbench(client, supports("accounts.status.details") ? "accounts.status.details" : "accounts.status",
@@ -137,11 +173,41 @@ export function AccountStatusPane({
     }
   };
   useEffect(() => {
-    if (visible && open) void load(false);
+    if (visible && open && !spending.current) void load(false);
     return () => {
       generation.current++;
     };
   }, [client, preview, open, visible, available, capabilities, sessionId]);
+  useEffect(() => () => { spending.current = null; }, [client, preview, sessionId]);
+  async function redeem(target: ResetTarget) {
+    if (spending.current || busy || !canRedeem || resetTarget !== target) return;
+    spending.current = target;
+    setBusy(true);
+    setResetTarget(undefined);
+    setRedemption(undefined);
+    let outcome: AccountResetOutcome;
+    try {
+      if (preview) {
+        setStatus(current => current && { ...current, accounts: current.accounts.map(row => row.id !== target.accountId ? row : {
+          ...row, resets: { ...row.resets, availableCount: (row.resets.availableCount ?? 1) - 1, redeemableCount: 0,
+            credits: row.resets.credits.filter(credit => credit.creditId !== target.creditId) },
+        }) });
+        outcome = { state: "redeemed", code: "reset" };
+      } else {
+        const { provider, credentialId, creditId } = target;
+        const handle = await client.command("accounts.reset.redeem", { sessionId: sessionId!, provider, credentialId, creditId, confirmed: true });
+        outcome = (await waitReceipt<{ result: AccountResetOutcome }>(client, handle.requestId, 60000)).result;
+      }
+    } catch {
+      // Losing the receipt is not evidence that the provider did not charge. Never resubmit.
+      outcome = { state: "unknown", code: "reset_unconfirmed" };
+    }
+    if (spending.current !== target) return;
+    spending.current = null;
+    setRedemption({ target, outcome });
+    if (preview) setBusy(false);
+    else await load(true);
+  }
   const canLogout = preview || !!sessionId && supports("accounts.logout");
   const logout = async () => {
     if (!logoutTarget || logoutLock.current || busy || !canLogout) return;
@@ -236,10 +302,18 @@ export function AccountStatusPane({
         const used = limit.usedFraction;
         const tone = limit.status === "exhausted" || (used ?? 0) >= 0.95 ? "danger" : limit.status === "warning" || (used ?? 0) >= 0.8 ? "warn" : "";
         const copilot = limit.id.startsWith("copilot:");
-        const amount = copilot ? limit.amount : undefined;
+        const amount = limit.amount;
         const creditMeter = amount?.unit === "credits";
-        const unit = creditMeter ? (zh ? "积分" : "credits") : (zh ? "次" : "requests");
-        const copilotLabels: Record<string, string> = {
+        const unit = amount ? {
+          credits: zh ? "积分" : "credits", requests: zh ? "次" : "requests", kwh: "kWh", tokens: "tokens",
+          bytes: zh ? "字节" : "bytes", minutes: zh ? "分钟" : "min", percent: "%", usd: "USD", unknown: "",
+        }[amount.unit] : "";
+        const over = (used ?? 0) > 1 || (amount?.remaining ?? 0) < 0;
+        const providerLabels: Record<string, string> = {
+          "neuralwatt:daily-free": zh ? "每日免费电量" : "Daily free energy",
+          "neuralwatt:subscription": zh ? "订阅电量" : "Subscription energy",
+          "fireworks-nexus:5h": zh ? "5 小时滚动窗口" : "Rolling 5-hour window",
+          "fireworks-nexus:monthly": zh ? "月度额度" : "Monthly allowance",
           "copilot:premium": creditMeter ? (zh ? "AI 积分" : "AI Credits") : (zh ? "高级请求" : "Premium Requests"),
           "copilot:chat": creditMeter ? (zh ? "聊天 AI 积分" : "Chat AI Credits") : (zh ? "聊天请求" : "Chat Requests"),
           "copilot:completions": creditMeter ? (zh ? "补全 AI 积分" : "Completion AI Credits") : (zh ? "补全请求" : "Completions"),
@@ -248,22 +322,26 @@ export function AccountStatusPane({
         const label = limit.id === "kiro:credits" ? (zh ? "月度计划额度" : "Monthly plan")
           : limit.id.startsWith("kiro:bonus") ? (zh ? "赠送额度" : "Bonus credits")
           : limit.id.startsWith("kiro:add-on") ? (zh ? "已购额度" : "Purchased credits")
-          : limit.id === "kiro:overage" ? (zh ? "超额用量" : "Overage") : copilotLabels[limit.id] ?? (copilot && limit.model ? (zh ? "模型" : "Model") : limit.label);
+          : limit.id === "kiro:overage" ? (zh ? "超额用量" : "Overage") : providerLabels[limit.id] ?? (copilot && limit.model ? (zh ? "模型" : "Model") : limit.label);
         return <div key={limit.id} className={`account-quota is-${limit.status}`}>
           <div className="account-quota-head">
             <span className="account-quota-label">{label}{limit.model ? <span className="muted"> · {limit.model}</span> : null}</span>
-            <span className="account-quota-value mono">{used !== undefined ? `${(used * 100).toFixed(1)}%` : limit.status === "exhausted" ? (zh ? "已耗尽" : "Exhausted") : (zh ? "未知" : "Unknown")}</span>
+            <span className={`account-quota-value mono${over ? " is-overdrawn" : ""}`}>{used !== undefined ? `${(used * 100).toFixed(1)}%` : limit.status === "exhausted" ? (zh ? "已耗尽" : "Exhausted") : (zh ? "未知" : "Unknown")}</span>
           </div>
           {used === undefined ? <span className={`meter${limit.status === "exhausted" ? " danger" : " is-unknown"}`} aria-hidden>{limit.status === "exhausted" ? <i style={{ width: "100%" }} /> : null}</span>
-            : <span className={`meter${tone ? ` ${tone}` : ""}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, used) * 100)}><i style={{ width: `${Math.min(1, used) * 100}%` }} /></span>}
+            : <span className={`meter${tone ? ` ${tone}` : ""}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, used) * 100)} aria-valuetext={`${(used * 100).toFixed(1)}%`}><i style={{ width: `${Math.min(1, used) * 100}%` }} /></span>}
           <span className="account-quota-status">
             <span className={`account-quota-dot is-${limit.status}`} aria-hidden />
-            {statusLabel(limit.status)}
+            {over ? limit.id === "neuralwatt:subscription" && limit.status === "warning"
+              ? (zh ? "超出订阅电量，按超额用量计费" : "Over subscription allowance · overage billed")
+              : (zh ? "超出额度" : "Over quota") : statusLabel(limit.status)}
             {limit.resetsAt === undefined ? "" : ` · ${limit.resetLabel ?? (zh ? "恢复时间" : "Recovers")} ${new Date(limit.resetsAt).toLocaleString(locale)}`}
           </span>
-          {amount?.used !== undefined && <span className="small muted">
-            {formatAmount(amount.used)}{amount.limit === undefined ? "" : ` / ${formatAmount(amount.limit)}`} {unit}
+          {amount?.used !== undefined && amount.unit !== "percent" && <span className="small muted">
+            {zh ? "已用" : "Used"} {formatAmount(amount.used)}{amount.limit === undefined ? "" : ` / ${formatAmount(amount.limit)}`} {unit}
           </span>}
+          {amount?.remaining !== undefined && (amount.unit !== "percent" || amount.remaining < 0) &&
+            <span className={`small ${amount.remaining < 0 ? "is-overdrawn" : "muted"}`}>{zh ? "剩余" : "Remaining"} {formatAmount(amount.remaining)} {unit}</span>}
           {limit.scope ? <details className="account-quota-scope">
             <summary>{zh ? "额度作用域" : "Quota scope"}{limit.scope.shared ? (zh ? " · 共享额度" : " · Shared quota") : ""}{limit.scope.tier ? " · " + limit.scope.tier : ""}</summary>
             <dl>{Object.entries(limit.scope).filter(([key]) => key !== "shared").map(([key, value]) => <div key={key}><dt>{scopeLabel(key)}</dt><dd>{String(value)}</dd></div>)}</dl>
@@ -318,16 +396,30 @@ export function AccountStatusPane({
               <Icon name="refresh" extra="sm" />{busy ? "…" : zh ? "刷新额度" : "Refresh quotas"}
             </button>
           </div>
+          {status?.currentSource && <p className="small account-policy-line">
+            <strong>{zh ? "当前凭据来源" : "Current credential source"}</strong> · {status.currentSource.provider} · {previewStatus?.currentSource?.description ?? status.currentSource.description}
+          </p>}
           <p className="small muted">{t("sessionAccountPin.description")}{(streaming ?? oauth?.streaming) ? <>{" "}{t("sessionAccountPin.streaming")}</> : null}</p>
           {!oauthSupported ? <p className="small muted">{t("sessionAccountPin.unavailable")}</p> : null}
           {pinError !== undefined ? <p className="account-status-alert" role="alert">{hostErrorMessage(pinError, t("sessionAccountPin.failed"))}</p> : null}
           {error ? <p className="account-status-alert" role="alert">{hostErrorMessage(error.cause, errorFallback)}</p> : null}
-          {signOutWarning ? <div className="account-status-alert" role="alert">
-            <strong>{zh ? "本机凭据已移除，供应商未确认撤销授权" : "Local credentials removed. Provider revocation was not confirmed."}</strong>
-            <p>{signOutWarning.account}</p>
-            <p>{signOutWarning.demo ? (zh ? "服务商暂时无法撤销授权，请前往账户安全设置检查。" : "The provider could not revoke access. Review the account security settings.") : signOutWarning.detail}</p>
-            <button type="button" className="btn small" onClick={() => setSignOutWarning(undefined)}>{zh ? "知道了" : "Dismiss"}</button>
+          {signOutWarning ? <div className="account-status-alert is-dismissible" role="alert">
+            <div className="account-status-alert-body">
+              <strong>{zh ? "本机凭据已移除，供应商未确认撤销授权" : "Local credentials removed. Provider revocation was not confirmed."}</strong>
+              <p>{signOutWarning.account}</p>
+              <p>{signOutWarning.demo ? (zh ? "服务商暂时无法撤销授权，请前往账户安全设置检查。" : "The provider could not revoke access. Review the account security settings.") : signOutWarning.detail}</p>
+            </div>
+            <button type="button" className="btn small outline" onClick={() => setSignOutWarning(undefined)}>{zh ? "知道了" : "Dismiss"}</button>
           </div> : null}
+          {redemption && <div className={`account-status-alert is-dismissible ${redemption.outcome.state === "redeemed" ? "is-success" : "is-warn"}`} role={redemption.outcome.state === "redeemed" ? "status" : "alert"}>
+            <div className="account-status-alert-body">
+              <strong>{redemption.target.provider} · #{redemption.target.credentialId} · {redemption.target.creditId.slice(-8)}</strong>{" "}
+              {resetMessage(redemption.outcome, zh)}
+              {redemption.outcome.cleared?.length ? ` ${zh ? "已重置" : "Cleared"}: ${redemption.outcome.cleared.join(", ")}` : null}
+              {busy && !preview ? (zh ? " 正在只读核对余额…" : " Checking the balance (read-only)…") : null}
+            </div>
+            <button type="button" className="btn small ghost" onClick={() => setRedemption(undefined)}>{zh ? "知道了" : "Dismiss"}</button>
+          </div>}
           {status?.usageUnavailable ? (
             <p className="account-status-alert is-warn" role="status">
               {zh
@@ -356,7 +448,7 @@ export function AccountStatusPane({
                 <b>{account.provider}</b>
                 <span>{accountLabel}</span>
                 {account.organization ? <span className="small muted">{account.organization}</span> : null}
-                <span className="chip gray xs">{account.source}</span>
+                <span className="chip gray xs" data-tip={zh ? "凭据来源" : "Credential source"}>{sourceLabel(account, zh)}</span>
                 {account.active ? <span className="chip blue xs">{zh ? "当前会话" : "Current session"}</span> : null}
                 {account.subscriptionPlan && <span className="chip xs purple account-plan"><Icon name="diamond" extra="xs" />{account.subscriptionPlan}</span>}
                 {account.activeCredential && <span className="chip xs green account-live" data-tip={zh ? "当前会话的请求由这个凭据发出" : "This session's requests use this credential"}><span className="dot green" aria-hidden />{zh ? "正在使用" : "In use"}</span>}
@@ -376,6 +468,11 @@ export function AccountStatusPane({
               </p> : null}
               {account.equivalentListPriceUsd !== undefined ? <p className="muted small">{zh ? "等效目录价格" : "Equivalent list price"} · USD {account.equivalentListPriceUsd.toFixed(2)}</p> : null}
               {account.googleSearchGrounding ? <span className="chip xs">Google Search · {zh ? "搜索接地" : "Grounding"}</span> : null}
+              {account.reportedAt !== undefined && <p className="account-policy-line small muted">
+                {zh ? "额度报告时间" : "Quota reported"} · {new Date(account.reportedAt).toLocaleString(locale)}
+                {status.refreshedAt && account.reportedAt < status.refreshedAt - 30_000 ? (zh ? " · 保留的上次报告，非实时余额" : " · Retained report, not a live balance") : null}
+              </p>}
+              {(localized?.notes ?? account.notes)?.map((note, index) => <p className="small muted account-quota-note" key={index}>{note}</p>)}
               {quotas(localized?.limits ?? account.limits)}
               {account.resetPolicies?.length || account.source === "oauth" ? <div className="account-resets-block">
                 <div className="account-resets-head">
@@ -393,13 +490,46 @@ export function AccountStatusPane({
                     </AppSelect>
                   </div>)}
                 </div> : null}
-                {account.resets.credits.length ? <ul className="account-credits">{account.resets.credits.map((credit, index) => <li key={index}>
-                  <span className="account-credit-title">{localized?.resets.credits[index]?.title ?? credit.title}<span className="mono"> × {credit.remainingCount?.toLocaleString(locale) ?? "—"}</span></span>
-                  <span className={`chip xs ${credit.usable === undefined ? "gray" : credit.usable ? "green" : "amber"}`}>{credit.usable === undefined ? "—" : credit.usable ? (zh ? "可用" : "Usable") : (zh ? "暂不可用" : "Not usable")}</span>
-                  <span className="tiny muted">
-                    {[credit.requiresLimit ? (zh ? "需额度耗尽" : "Requires an exhausted quota") : "", credit.clears.length ? credit.clears.join(", ") : "", credit.expiresAt ? `${zh ? "到期" : "expires"} ${Number.isFinite(Date.parse(credit.expiresAt)) ? new Date(credit.expiresAt).toLocaleString(locale) : credit.expiresAt}` : ""].filter(Boolean).join(" · ")}
-                  </span>
-                </li>)}</ul> : null}
+                {account.resets.retryAt && <p className="account-status-alert is-warn" role="status">
+                  {zh ? "服务商限制读取，已保留上次余额。可再次刷新时间" : "Provider rate limit. The last balance was retained. Refresh after"} · {new Date(account.resets.retryAt).toLocaleString(locale)}
+                </p>}
+                {account.resets.pending && <p className="account-status-alert is-warn" role="status">{zh ? "余额变化尚未核实，已暂停再次兑换。刷新只会读取状态。" : "Balance change not verified. Further spending is paused. Refresh only reads status."}</p>}
+                {account.resets.reason && <p className="small muted account-quota-note">{zh ? "服务商说明" : "Provider reason"} · {account.resets.reason}</p>}
+                {account.resets.cooldownUntil && <p className="small muted account-quota-note">{zh ? "冷却至" : "Cooldown until"} · {new Date(account.resets.cooldownUntil).toLocaleString(locale)}</p>}
+                {account.resets.credits.length > 0 && !canRedeem && <p className="small muted account-quota-note">{zh ? "当前连接不支持指定重置券兑换，仅可查看。" : "This connection does not support exact redemption. Saved resets are read-only."}</p>}
+                {account.resets.credits.length ? <ul className="account-credits">{account.resets.credits.map((credit, index) => {
+                  const title = (localized?.resets.credits[index]?.title ?? credit.title) || (zh ? "重置券" : "Saved reset");
+                  const id = credit.creditId;
+                  const eligible = canRedeem && account.source === "oauth" && !!id && account.credentialId !== undefined &&
+                    credit.redeemable === true && !account.resets.pending && !account.resets.retryAt && !status.refreshing;
+                  const confirming = eligible && resetTarget?.creditId === id && resetTarget.accountId === account.id &&
+                    resetTarget.provider === account.provider && resetTarget.credentialId === account.credentialId;
+                  const details = [credit.requiresLimit ? (zh ? "需额度耗尽" : "Requires an exhausted quota") : "",
+                    credit.clears.length ? `${zh ? "覆盖" : "Covers"}: ${credit.clears.join(", ")}` : "",
+                    credit.blocking?.length ? `${zh ? "阻塞" : "Blocked by"}: ${credit.blocking.join(", ")}` : "",
+                    credit.expiresAt ? `${zh ? "到期" : "Expires"} ${Number.isFinite(Date.parse(credit.expiresAt)) ? new Date(credit.expiresAt).toLocaleString(locale) : credit.expiresAt}` : "",
+                  ].filter(Boolean).join(" · ");
+                  return <li key={index}>
+                    <span className="account-credit-title">{title}{credit.remainingCount !== undefined && <span className="mono"> × {credit.remainingCount.toLocaleString(locale)}</span>}</span>
+                    {id && <span className="mono muted">#{id.slice(-8)}</span>}
+                    <span className={`chip xs ${credit.redeemable ?? credit.usable ? "green" : "gray"}`}>{credit.redeemable ?? credit.usable ? (zh ? "可用" : "Usable") : credit.status ?? (zh ? "暂不可用" : "Not usable")}</span>
+                    {credit.next && <span className="chip xs purple">{zh ? "服务商指定" : "Provider selected"}</span>}
+                    <span className="tiny muted">{details}</span>
+                    {canRedeem && !confirming && <button type="button" className="btn small outline account-credit-action" disabled={busy || !eligible || pinBusy}
+                      onClick={() => setResetTarget({ accountId: account.id, provider: account.provider, credentialId: account.credentialId!, creditId: id! })}>
+                      {zh ? "使用此券" : "Use this reset"}
+                    </button>}
+                    {confirming && <div className="account-credit-confirm" role="dialog" aria-label={zh ? "确认使用重置券" : "Confirm saved reset"} onKeyDown={event => { if (event.key === "Escape") setResetTarget(undefined); }}>
+                      <strong>{account.provider} · {accountLabel} {account.organization} · {zh ? "凭据" : "Credential"} #{account.credentialId}</strong>
+                      <p>{title} · #{id.slice(-8)} · {credit.clears.length ? credit.clears.join(", ") : (zh ? "服务商未报告覆盖窗口" : "Coverage not reported")}</p>
+                      <p>{zh ? "立即消耗此账户的一张指定重置券，无法撤销。不会更改自动使用策略。" : "Spend one of these resets on this account now. This cannot be undone and does not change auto-spend policy."}</p>
+                      <div className="account-credit-actions">
+                        <button type="button" className="btn small outline" autoFocus onClick={() => setResetTarget(undefined)}>{zh ? "取消" : "Cancel"}</button>
+                        <button type="button" className="btn small danger" disabled={busy} onClick={() => void redeem(resetTarget)}>{zh ? "确认消耗一张" : "Spend one reset"}</button>
+                      </div>
+                    </div>}
+                  </li>;
+                })}</ul> : null}
                 {account.resetPolicies?.length ? <details className="account-policy-help">
                   <summary><Icon name="info" extra="sm" />{zh ? "自动使用规则" : "How auto-spend is decided"}</summary>
                   <p>{zh ? "原生按真正阻塞或将到期券的 governing window 判断，同一服务商的账户共享该策略。未知 Codex 窗口须同时遵循 5 小时和每周授权；Fable 单独授权，旧单项 autoRedeem 不授予 Fable。" : "Native policy follows the governing window of the block or expiring credit and applies across accounts on the same provider. An unknown Codex window needs both 5h and weekly consent. Fable has separate consent; legacy autoRedeem does not grant it."}</p>
@@ -414,7 +544,10 @@ export function AccountStatusPane({
                 <span className="account-avatar" aria-hidden>?</span>
                 <b>{report.provider}</b>
                 <span className="small muted">{zh ? "未归属到账户的额度报告" : "Quota report without an account match"}</span>
+                {report.subscriptionPlan && <span className="chip xs purple">{report.subscriptionPlan}</span>}
+                <span className="small muted">{new Date(report.reportedAt).toLocaleString(locale)}</span>
               </div>
+              {report.notes?.map((note, i) => <p key={i} className="small muted account-quota-note">{note}</p>)}
               {quotas(report.limits)}
             </section>
           ))}

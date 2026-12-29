@@ -7,7 +7,7 @@ import type { ModelPresetEdits } from "../generated/contracts/session-options";
 import type { PendingCompaction } from "../generated/contracts/state";
 
 export function unsavedPresetEdits(current: SessionModelPreset | undefined): ModelPresetEdits | undefined {
-	if (!current || !hasSessionModelPresetEdits(current)) return undefined;
+	if (current?.preset === undefined || !hasSessionModelPresetEdits(current)) return undefined;
 	return {
 		name: current.preset,
 		roles: Object.keys(current.roles ?? {}),

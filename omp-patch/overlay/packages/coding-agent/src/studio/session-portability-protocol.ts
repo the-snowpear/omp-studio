@@ -45,7 +45,7 @@ export function validateSessionPortabilityOperation(value: unknown): void {
 			uuid(grant.transferId);
 			if (grant.artifactId !== row.artifactId) throw Error("Archive transfer mismatch");
 		}
-	} else if (row.kind === "session.portability.status") {
+	} else if (row.kind === "session.portability.status" || row.kind === "session.handoff.local.save") {
 		// No fields beyond the session identity.
 	} else if (row.kind === "session.portability.import" || row.kind === "session.portability.cancel") {
 		uuid(row.token);

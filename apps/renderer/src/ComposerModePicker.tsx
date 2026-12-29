@@ -210,7 +210,8 @@ export function ComposerModePicker({
   const committed = preview ? local.session : snapshotSession(snapshot);
   const session = preview ? committed : intent ?? committed;
   const loopOn = preview ? local.loop : snapshot?.loop !== undefined;
-  const fastOn = preview ? local.fast : snapshot?.fast?.enabled === true;
+  const fastManaged = !preview && snapshot?.fast?.supported === false && snapshot.fast.active === true;
+  const fastOn = preview ? local.fast : fastManaged || snapshot?.fast?.enabled === true;
   const prewalkOn = preview
     ? local.prewalk
     : snapshot?.prewalk?.status === "armed" || snapshot?.prewalk?.status === "active";
@@ -230,7 +231,9 @@ export function ComposerModePicker({
   ] as const;
   const supportsPrecise = preview || !snapshot || can("mode.precise.enter");
   const loopReady = preview || can("loop.enable");
-  const fastReady = preview || can("session.fast.set");
+  const fastReady = preview || (can("session.fast.set") && !fastManaged && (fastOn || snapshot?.fast?.supported !== false));
+  const fastHint = fastManaged ? t("composer.fastManaged") : !preview && snapshot?.fast?.supported === false
+    ? t("composer.fastUnsupported") : t("composer.fastDesc");
   const prewalkReady = preview || can("session.prewalk.arm");
 
   const close = () => {
@@ -362,7 +365,7 @@ export function ComposerModePicker({
           onClear: toggleLoop,
         }]
       : []),
-    ...(!speedControl && fastOn ? [{ id: "fast", label: "Fast", tint: "green" as const, onClear: toggleFast }] : []),
+    ...(!speedControl && fastOn && !fastManaged ? [{ id: "fast", label: "Fast", tint: "green" as const, onClear: toggleFast }] : []),
     ...(prewalkOn
       ? [{
           id: "prewalk",
@@ -579,11 +582,11 @@ export function ComposerModePicker({
                     </div>
                   ) : null}
                   <p className="am-desc">{!preview && snapshot?.loop?.evaluatingCondition ? t("composer.loopChecking") : t("composer.loopConditionHint")}</p>
-                  {speedControl ?? (<label className={`cmp-mode-check${fastOn ? " selected" : ""}`} data-tip={fastReady ? undefined : t("common.notImplemented")}>
+                  {speedControl ?? (<label className={`cmp-mode-check${fastOn ? " selected" : ""}`} data-tip={fastReady ? undefined : snapshot?.fast?.supported === false ? fastHint : t("common.notImplemented")}>
                     <input type="checkbox" checked={fastOn} disabled={!fastReady} onChange={toggleFast} />
                     <span>
                       <span className="am-label">Fast</span>
-                      <span className="am-desc">{t("composer.fastDesc")}</span>
+                      <span className="am-desc">{fastHint}</span>
                     </span>
                   </label>)}
                   <label className={`cmp-mode-check${prewalkOn ? " selected" : ""}`} data-tip={prewalkReady ? undefined : t("common.notImplemented")}>

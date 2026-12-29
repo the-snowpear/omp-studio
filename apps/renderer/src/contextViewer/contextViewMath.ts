@@ -4,9 +4,70 @@ import type {
   ContextEntrySummary,
   ContextThinkingGroupSummary,
   ContextViewIndex,
+  ContextUsageFacts,
+  ServerToolUsage,
+  SessionTelemetrySnapshot,
+  SessionTelemetrySource,
 } from "@omp-studio/studio-protocol";
 
 export type ContextUsageGroup = "messages" | "tools" | "instructions" | "system";
+export type ContextUsagePart = { id: string; label: string; tokens: number; color: string; group?: ContextUsageGroup };
+type Usage = NonNullable<SessionTelemetrySnapshot["context"]>;
+
+/** Archive provenance takes priority over the source of an old live measurement. */
+export function contextSourceLabel(context: ContextUsageFacts & { anchored?: boolean; usedTokens: number }, zh: boolean, source?: SessionTelemetrySource): string {
+  if (source === "persisted") return zh ? "归档 · 上次记录" : "Archive · Last observed";
+  if (source === "archive-recomputed") return zh ? "归档 · 重新估算" : "Archive · Re-estimated";
+  if (context.contextTokensSource === "server") {
+    const tail = context.serverContextTokens !== undefined && context.usedTokens > context.serverContextTokens;
+    if (tail) return zh ? "服务端实测 + 增量估算" : "Server report + estimated tail";
+    return zh ? "服务端实测" : "Server-reported";
+  }
+  if (context.anchored) return zh ? "用量校准估算" : "Usage-calibrated estimate";
+  return zh ? "本地估算" : "Local estimate";
+}
+
+export function serverToolLabel(server: ServerToolUsage | undefined, zh: boolean): string {
+  const counts = [
+    server?.webSearch === undefined ? null : zh ? `搜索 ${server.webSearch} 次` : `Search: ${server.webSearch}`,
+    server?.webFetch === undefined ? null : zh ? `抓取 ${server.webFetch} 次` : `Fetch: ${server.webFetch}`,
+  ].filter(Boolean);
+  return counts.length ? [zh ? "上次响应 · 服务端工具" : "Last response · Server tools", ...counts].join(" · ") : "";
+}
+
+/** Local category weights are not independently measured by the server. Allocate once per meter. */
+export function contextUsageBreakdown(context: Usage, zh: boolean) {
+  const parts = [
+    { id: "messages", label: zh ? "对话消息" : "Messages", group: "messages", tokens: context.messagesTokens },
+    { id: "tools", label: zh ? "工具定义" : "Tool definitions", group: "tools", tokens: context.systemToolsTokens },
+    { id: "instructions", label: zh ? "指令文件" : "Instruction files", group: "instructions", tokens: context.instructionFilesTokens ?? 0 },
+    { id: "context", label: zh ? "系统上下文" : "System context", group: "system", tokens: context.systemContextTokens },
+    { id: "prompt", label: zh ? "系统提示词" : "System prompt", group: "system", tokens: context.systemPromptTokens },
+    { id: "skills", label: zh ? "技能目录" : "Skills", group: "system", tokens: context.skillsTokens },
+  ] as const;
+  const weights = parts.map(part => part.tokens);
+  const known = weights.reduce((sum, weight) => sum + weight, 0);
+  // Older telemetry omitted instruction files from its breakdown, not from usage.
+  // Only complete weights (including an explicit zero) or a server total can scale up.
+  const incomplete = context.instructionFilesTokens === undefined && context.contextTokensSource !== "server";
+  const amounts = known === context.usedTokens || (incomplete && known < context.usedTokens)
+    ? weights : allocateTokens(weights, context.usedTokens);
+  const counts: Record<ContextUsageGroup, number> = { messages: 0, tools: 0, instructions: 0, system: 0 };
+  const rows: ContextUsagePart[] = parts.map((part, i) => {
+    const tokens = amounts?.[i] ?? part.tokens;
+    counts[part.group] += tokens;
+    return { ...part, tokens, color: CONTEXT_GROUP_TINT[part.group] };
+  }).filter(part => (part.id !== "instructions" && part.id !== "context") || part.tokens > 0);
+  const labels = { messages: zh ? "对话消息" : "Messages", tools: zh ? "工具定义" : "Tool definitions", instructions: zh ? "指令文件" : "Instruction files", system: zh ? "提示词与技能" : "Prompt and skills" };
+  const segments: ContextUsagePart[] = (Object.keys(counts) as ContextUsageGroup[]).map(group => ({ id: group, group, label: labels[group], tokens: counts[group], color: CONTEXT_GROUP_TINT[group] }));
+  const remainder = context.usedTokens - rows.reduce((sum, row) => sum + row.tokens, 0);
+  if (remainder > 0) {
+    const unattributed = { id: "unattributed", label: zh ? "未归属" : "Unattributed", tokens: remainder, color: "var(--border-strong)" };
+    rows.push(unattributed);
+    segments.push(unattributed);
+  }
+  return { rows, segments, freeTokens: Math.max(0, context.contextWindow - context.usedTokens) };
+}
 /** Four fixed identity groups shared with ContextCard; never status or text colours. */
 export const CONTEXT_GROUP_TINT: Record<ContextUsageGroup, string> = {
   messages: "var(--context-messages)",

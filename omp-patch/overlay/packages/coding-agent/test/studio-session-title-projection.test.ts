@@ -44,6 +44,26 @@ function runtimeFixture(): { runtime: StudioHostRuntime; manager: SessionManager
 }
 
 describe("Studio session title projection", () => {
+	test("publishes an out-of-tool todo update without entering Plan mode", async () => {
+		const { runtime } = runtimeFixture();
+		const listeners = new Set<(event: AgentSessionEvent) => void>();
+		runtime.session.subscribe = listener => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		};
+		const phases = [{ name: "Review", tasks: [{ content: "Check output", status: "in_progress" as const }] }];
+		const projector = new StudioStateProjector(runtime);
+		const changed = Promise.withResolvers<void>();
+		projector.onEvent(({ event }) => {
+			if (event.kind === "state.changed" && event.snapshot.todoPlan) changed.resolve();
+		});
+		runtime.session.getTodoPhases = () => phases;
+		for (const listener of listeners) listener({ type: "todo_updated", phases });
+		await changed.promise;
+		expect(projector.snapshot().todoPlan).toEqual({ phases, truncated: false });
+		expect(projector.snapshot().plan).toBeUndefined();
+		projector.dispose();
+	});
 	test("retry deadlines survive repeated snapshots and disappear when recovery ends", () => {
 		const { runtime } = runtimeFixture();
 		const listeners = new Set<(event: AgentSessionEvent) => void>();

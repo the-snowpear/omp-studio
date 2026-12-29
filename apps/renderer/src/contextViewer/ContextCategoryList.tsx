@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { ContextCategoryId, ContextViewIndex } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
-import { allocateUsage, CATEGORY_GROUP, CATEGORY_TINT, compactTokens, formatShare } from "./contextViewMath";
+import { CATEGORY_GROUP, CATEGORY_TINT, compactTokens, formatShare } from "./contextViewMath";
 
 interface Row {
   key: string;
@@ -21,17 +21,18 @@ interface Row {
  */
 export function ContextCategoryList({
   index,
+  allocation,
   category,
   childKey,
   onSelect,
 }: {
   index: ContextViewIndex;
+  allocation: ReadonlyMap<string, number> | undefined;
   category: ContextCategoryId;
   childKey?: string | undefined;
   onSelect(category: ContextCategoryId, childKey?: string): void;
 }) {
   const { t } = useI18n();
-  const allocation = useMemo(() => allocateUsage(index.categories, index.usedTokens), [index]);
   const rows = useMemo(() => {
     const built: Row[] = [];
     for (const item of index.categories) {

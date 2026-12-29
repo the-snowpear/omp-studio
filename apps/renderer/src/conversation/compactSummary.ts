@@ -40,6 +40,36 @@ export function compactSummaryFoldable(item: { readonly shortSummary?: string; r
   return false;
 }
 
-export function compactMinimapPreview(item: { readonly shortSummary?: string; readonly summary: string }, zh = isZh()): string {
-  return compactRuleLabel(item, zh);
+type CompactSummary = {
+  readonly shortSummary?: string;
+  readonly summary: string;
+  readonly method?: string;
+  readonly nativeMethod?: string;
+  readonly cold?: boolean;
+};
+
+export function compactMethodName(method: string | undefined, zh: boolean): string | undefined {
+  switch (method) {
+    case "remote": return zh ? "服务端压缩" : "Server compaction";
+    case "handoff": return zh ? "交接压缩" : "Handoff";
+    case "soft": return zh ? "软压缩" : "Soft compaction";
+    case "idle": return zh ? "空闲压缩" : "Idle compaction";
+    case "shake": return "Shake";
+    case "spotlight": return "Spotlight";
+    case "smolscan": return "Smolscan";
+    case "snapcompact": return "Snapcompact";
+    case "compact": case "normal": case "context-full": return undefined;
+    default: return method;
+  }
+}
+
+/** The completed method can differ from the first configured or requested method. */
+export function compactPresentation(item: CompactSummary, zh: boolean): string {
+  const name = compactMethodName(item.nativeMethod ?? item.method, zh);
+  const label = compactRuleLabel(item, zh);
+  return [label, name !== label && name, item.cold && (zh ? "冷恢复" : "Cold resume")].filter(Boolean).join(" · ");
+}
+
+export function compactMinimapPreview(item: CompactSummary, zh = isZh()): string {
+  return compactPresentation(item, zh);
 }

@@ -43,6 +43,8 @@ it.each(["wrapped", "inline", "editable", "file"])("large paste supports %s afte
   </InputPreferencesContext.Provider></I18nProvider>);
   const editor = editorOf(); editor.focus(); stubNativeEditing(editor);
   fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? "line one\nline two\nline three\nline four" : "" } });
+  // The menu cannot open until the cold-draft detector has loaded.
+  await act(async () => { await import("@omp-vendor/secrets-detect"); });
   const names = { wrapped: /Attach as wrapped block/, inline: /Attach as inline text/, editable: /Insert editable text/, file: /Save as session file/ };
   fireEvent.click(await screen.findByRole("button", { name: names[choice as keyof typeof names] }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

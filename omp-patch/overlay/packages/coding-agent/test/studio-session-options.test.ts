@@ -30,6 +30,7 @@ test("speed changes reject stale model identities and an unadvertised Ultrafast 
 		getSlowModeScope: () => "session",
 		getUsageLimitState: () => undefined,
 		isSlowModeEnabled: () => false,
+		isFastModeSupported: () => true,
 		isFastModeEnabled: () => false,
 		isFastModeActive: () => false,
 		isUltrafastModeEnabled: () => false,
@@ -137,6 +138,7 @@ test("a priority-only model reports the same fallback in the picker and toolbar 
 		getSlowModeScope: () => "session",
 		getUsageLimitState: () => undefined,
 		getAnthropicSlowModeLabel: () => undefined,
+		isFastModeSupported: () => true,
 		isFastModeEnabled: () => true,
 		isFastModeActive: () => true,
 		isUltrafastModeEnabled: () => true,
@@ -149,6 +151,28 @@ test("a priority-only model reports the same fallback in the picker and toolbar 
 	model.serviceTiers.push("ultrafast");
 	expect(settings.speed().selected).toBe("ultrafast");
 	expect(gui.tier().effective).toBe("ultrafast");
+});
+
+test("an always-fast model reports Fast without advertising an ineffective override", async () => {
+	const session = {
+		sessionId: "s",
+		model: getBundledModel("anthropic", "claude-opus-4-6")!,
+		isSlowModeSupported: () => false,
+		isSlowModeEnabled: () => false,
+		getSlowModeScope: () => undefined,
+		getUsageLimitState: () => undefined,
+		isFastModeSupported: () => false,
+		isFastModeEnabled: () => false,
+		isFastModeActive: () => true,
+		effectiveServiceTier: () => undefined,
+	} as unknown as AgentSession;
+	const service = new StudioSessionOptionsService(session);
+	const speed = service.speed();
+	expect(speed).toMatchObject({ selected: "fast", fastActive: true, fastStatus: "active" });
+	expect(speed.supported).not.toContain("fast");
+	await expect(
+		service.execute({ kind: "session.speed.set", sessionId: "s", expectedModel: speed.model!, speed: "fast" }),
+	).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
 });
 
 test("speed status distinguishes provider fallback from credential unavailability and updates on recovery", () => {
@@ -167,6 +191,7 @@ test("speed status distinguishes provider fallback from credential unavailabilit
 		isSlowModeEnabled: () => false,
 		getSlowModeScope: () => "session",
 		getUsageLimitState: () => undefined,
+		isFastModeSupported: () => true,
 		isFastModeEnabled: () => true,
 		isFastModeActive: () => active,
 		isUltrafastModeEnabled: () => false,

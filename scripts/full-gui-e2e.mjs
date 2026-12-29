@@ -197,7 +197,8 @@ async function run(){
   'preferences.features.get', 'accounts.pool.options', 'models.compaction.preview', 'session.portability.prepare', 'maintenance.compression.scan',
   'worktrees.session.create', 'mode.plan.review.details', 'composer.predictions',
   'mode.precise.enter', 'mode.precise.exit', 'composer.audio', 'composer.attachment.read', 'btw.aside', 'models.presets.clear',
-  'interaction.search.read', 'live.webrtc.connect', 'stats.wrapped.read', 'stats.wrapped.gif',
+  'interaction.search.read', 'live.webrtc.connect', 'live.audio.prepare',
+  'session.modelRoles.get', 'models.doses.get', 'models.instructions.list', 'accounts.reset.redeem', 'agent.stop', 'session.handoff.local.save',
  ];
  const available = new Set(caps.capabilities.filter(cap => cap.grade !== 'unavailable').map(cap => cap.id));
  const missing = required.filter(id => !available.has(id));

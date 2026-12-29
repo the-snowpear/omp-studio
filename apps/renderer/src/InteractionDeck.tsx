@@ -220,6 +220,7 @@ export function InteractionPrompt({ client, interaction, onRespond, onRefresh, d
       {...(busy ? { disabled: true } : {})}
       submitError={retryNote}
       onAllow={() => submit(view.configuration ? "once" : true)}
+      onAllowForModel={() => submit("allow-for-model")}
       onAlways={() => { if (view.configuration || view.session !== undefined) submit("session"); }}
       onGrant={(scope, always) => submit({ grant: scope, always })}
       onDeny={cancel}

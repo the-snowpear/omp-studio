@@ -26,8 +26,15 @@ const TERMINAL_ONLY = new Set([
 	"title.icons",
 	"task.showResolvedModelBadge",
 ]);
+// These commands run outside the active session and only read persisted settings.
+const COMMAND_EXTENSION_SETTINGS = new Set([
+	"auth.broker.extensions",
+	"auth.gateway.extensions",
+	"plugins.doctor.loadExtensions",
+]);
 // Config-file-only product policies intentionally offered by Studio, not a blanket !ui fallback.
 const STUDIO_CONFIG_ONLY = new Set([
+	...COMMAND_EXTENSION_SETTINGS,
 	"auth.encrypt",
 	"auth.broker.url",
 	"auth.broker.token",
@@ -102,6 +109,7 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"task.agentModelOverrides",
 	"task.agentMcp",
 	"task.agentCacheRetentionOverrides",
+	"task.agentSpotlightOverrides",
 	"task.agentServiceTierOverrides",
 	"task.agentCompactionThresholdOverrides",
 	"task.agentAccountPools",
@@ -117,6 +125,7 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"gc.compress",
 	"gc.compressAfterDays",
 	"gc.autoCompress",
+	"spotlight.experiment.find",
 	"spotlight.experiment.holdout",
 	"spotlight.experiment.scoreFree",
 	"spotlight.experiment.tools",
@@ -149,6 +158,9 @@ export function settingsRegistryScopePolicy(setting: {
 		return "read_only";
 	if (
 		setting.isCredential ||
+		COMMAND_EXTENSION_SETTINGS.has(setting.id) ||
+		setting.id === "display.requestStatusDelaySeconds" ||
+		setting.id === "tools.textToolCalls" ||
 		setting.id === "plan.defaultOnStartup" ||
 		setting.id === "telemetry.otlpExportEnabled" ||
 		setting.id === "compaction.experimentalContextManagement" ||

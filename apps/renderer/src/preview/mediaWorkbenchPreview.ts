@@ -18,6 +18,13 @@ export const PREVIEW_MEDIA_MODELS: MediaModelChoice[] = [
       "count",
     ],
   },
+  ...["grok-imagine-image-2.0", "grok-imagine-image"].map((id): MediaModelChoice => ({
+    selector: `stencil/xai/${id}`,
+    name: id.endsWith("2.0") ? "Grok Imagine Image 2.0" : "Grok Imagine Image",
+    kind: "image", api: "openai-images", local: false,
+    parameters: ["prompt", "inputArtifacts", "aspectRatio", "imageSize", "count"],
+    extraBodySupported: true, maxInputImages: 5,
+  })),
   {
     selector: "google/veo-3",
     name: "Video model",

@@ -41,7 +41,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
   };
   const manifest = { ...fixture.capabilityManifest, capabilities: [
     ...fixture.capabilityManifest.capabilities,
-    ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create", "composer.audio"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
+    ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create", "composer.audio", "composer.attachment.import"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
   ] };
   let fresh = 0;
   let worktreePolicy: "off" | "ask" | "create" | undefined;
@@ -114,6 +114,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
         if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: options?.models ?? models };
         if (request.queryName === "agents.definitions.get" && options?.agentDefinitions) return { ok: true, queryName: request.queryName, result: options.agentDefinitions };
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
+        if (request.queryName === "composer.preferences.get") response.result["paste.autoFileThreshold"] = 2000;
+        if (request.queryName === "composer.attachment.import") {
+          calls.push({ name: request.queryName, input: request.input, ...(current.snapshot && { activeSessionId: current.snapshot.sessionId }) });
+        }
         if (request.queryName === "commands.getManifest") {
           if (!current.snapshot) response.result = coldManifest ?? { ...response.result, upstreamCommit: "", commands: [] };
           else response.result.commands.push(...["vibe", "plan", "goal"].map(name => ({ ...response.result.commands[0], name, id: `builtin.${name}` })));

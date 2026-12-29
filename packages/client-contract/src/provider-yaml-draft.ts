@@ -176,6 +176,8 @@ export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderMo
   if (Object.keys(compat).length) row.compat = compat; else delete row.compat;
   delete row.voice;
   delete row.speechFormats;
+  if (model.sideTurnCache !== undefined) row.sideTurnCache = model.sideTurnCache;
+  else delete row.sideTurnCache;
   if (model.voice !== undefined) row.voice = model.voice;
   if (model.speechFormats !== undefined) row.speechFormats = [...model.speechFormats];
   if (model.preferWebsockets !== undefined) row.preferWebsockets = model.preferWebsockets;
@@ -217,6 +219,8 @@ export function providerOverrideYamlNode(override: ModelOverridePatch, previous:
   if (Object.keys(compat).length) row.compat = compat; else delete row.compat;
   delete row.voice;
   delete row.speechFormats;
+  if (override.sideTurnCache !== undefined) row.sideTurnCache = override.sideTurnCache;
+  else delete row.sideTurnCache;
   if (override.voice !== undefined) row.voice = override.voice;
   if (override.speechFormats !== undefined) row.speechFormats = [...override.speechFormats];
   if (override.preferWebsockets !== undefined) row.preferWebsockets = override.preferWebsockets;

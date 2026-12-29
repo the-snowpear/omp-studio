@@ -12,13 +12,15 @@ test("cold preferences merge project overrides and ignore invalid values or dama
     process.env.PI_CODING_AGENT_DIR = directory;
     const project = join(directory, "project");
     await mkdir(join(project, ".omp"), { recursive: true });
-    await writeFile(join(directory, "config.yml"), "input:\n  confirmClear: confirm\n  confirmExit: double\ntools.approvalKeys: strict\n");
-    await writeFile(join(project, ".omp/config.yml"), "input:\n  confirmClear: off\n  confirmExit: broken\n  confirmInterrupt: true\n  continueShortcuts: []\npaste.largeMenuThreshold: -1\n");
+    assert.equal((await readInputPreferences(project))["paste.autoFileThreshold"], 2000);
+    await writeFile(join(directory, "config.yml"), "input:\n  confirmClear: confirm\n  confirmExit: double\ntools.approvalKeys: strict\npaste.autoFileThreshold: 5000\n");
+    await writeFile(join(project, ".omp/config.yml"), "input:\n  confirmClear: off\n  confirmExit: broken\n  confirmInterrupt: true\n  continueShortcuts: []\npaste.largeMenuThreshold: -1\npaste:\n  autoFileThreshold: 0\n");
     assert.deepEqual(await readInputPreferences(project), {
       "input.confirmClear": "off", "input.confirmExit": "double", "input.confirmInterrupt": true, "input.continueShortcuts": [],
-      "tools.approvalKeys": "strict", "paste.largeMenuThreshold": 100,
+      "tools.approvalKeys": "strict", "paste.largeMenuThreshold": 100, "paste.autoFileThreshold": 0,
     });
     await writeFile(join(project, ".omp/config.yml"), "input: [broken");
+    assert.equal((await readInputPreferences(project))["paste.autoFileThreshold"], 5000);
     assert.equal((await readInputPreferences(project))["input.confirmClear"], "confirm");
     assert.deepEqual((await readInputPreferences(project))["input.continueShortcuts"], [".", "c"]);
   } finally {

@@ -19,7 +19,8 @@ type Job = {
   controlGeneration: number;
   readonly cancellation: AbortController;
 };
-export type DeliveryConfirmation = { workspaceId: string; sessionId: string; clientSubmissionId: string; itemId: string };
+export type DeliveryIdentity = { workspaceId: string; sessionId: string; clientSubmissionId: string };
+export type DeliveryConfirmation = DeliveryIdentity & { itemId: string };
 type Lane = {
   jobs: Job[];
   workspaceId: WorkspaceId;
@@ -89,7 +90,7 @@ export class ConversationCoordinator {
       // to the author. A new process must never infer permission to replay.
       if (!terminal(row.entry.phase) && row.entry.phase !== "failed") {
         const knownSafe = row.stage === "accepted" || row.stage === "bound";
-        row.entry = { ...row.entry, phase: knownSafe ? "failed" : "unknown" };
+        row.entry = { ...row.entry, ...(row.entry.steering && { steering: "direct" }), phase: knownSafe ? "failed" : "unknown" };
       }
       if (!terminal(row.entry.phase)) this.#restored.add(row);
       this.#rememberBinding(row);
@@ -184,7 +185,16 @@ export class ConversationCoordinator {
 
   /** A steering command can return while the native queue is still busy.
    * Listen independently of the dispatching view and its connection lifetime. */
-  confirm({ workspaceId, sessionId, clientSubmissionId, itemId }: DeliveryConfirmation) {
+  confirm({ itemId, ...target }: DeliveryConfirmation) {
+    this.#settle(target, { phase: "submitted", itemId });
+  }
+
+  confirmRemoval(target: DeliveryIdentity) {
+    this.#settle(target, { phase: "removed" });
+    return this.journal.durable(target.clientSubmissionId);
+  }
+
+  #settle({ workspaceId, sessionId, clientSubmissionId }: DeliveryIdentity, outcome: { phase: "submitted"; itemId: string } | { phase: "removed" }) {
     const record = this.journal.records.get(clientSubmissionId);
     if (this.#closed || !record || record.stage !== "dispatching" ||
         record.entry.sessionId !== sessionId || record.entry.workspaceId !== workspaceId ||
@@ -192,14 +202,15 @@ export class ConversationCoordinator {
     const lane = this.#laneOf(clientSubmissionId);
     const job = lane?.jobs[0];
     record.stage = "settled";
-    record.entry = { ...record.entry, phase: "submitted", itemId };
+    const { error: _, ...entry } = record.entry;
+    record.entry = { ...entry, ...outcome };
     if (lane && job?.record === record) {
       job.entry = record.entry;
       lane.jobs.shift();
       this.#prune(lane);
     }
     this.#store(record);
-    this.onSettled?.({ workspaceId: record.entry.workspaceId, sessionId: record.entry.sessionId! });
+    if (outcome.phase === "submitted") this.onSettled?.({ workspaceId: entry.workspaceId, sessionId: entry.sessionId! });
   }
 
   #laneOf(id: string) {
@@ -242,10 +253,12 @@ export class ConversationCoordinator {
         throw new Error(desktopText("提交目标已改变。", "Submission target changed."));
       return prior.entry;
     }
-    const key = this.#key(workspaceId, sessionId, draftId);
+    // A queued next turn can hold its lane for the entire run. A steer needs
+    // the same journal and control checks, but must not wait behind that turn.
+    const key = this.#key(workspaceId, sessionId, draftId, input.steer);
     const binding = this.#bindings.get(key);
     const target = binding ?? { workspaceId, ...(sessionId && { sessionId }) };
-    const lane: Lane = this.#lanes.get(key) ?? this.#lanes.get(this.#key(target.workspaceId, target.sessionId, draftId))
+    const lane: Lane = this.#lanes.get(key) ?? this.#lanes.get(this.#key(target.workspaceId, target.sessionId, draftId, input.steer))
       ?? { ...target, jobs: [], busy: false, paused: false };
     const images = prompt.images?.map(image => {
       if (image.type !== "stagedImage") return image;
@@ -268,15 +281,18 @@ export class ConversationCoordinator {
     // unresolved head of this lane. Unrelated sessions remain writable.
     for (const record of this.#restored) {
       if (record === prior) break;
+      if (Boolean(record.entry.steering) !== Boolean(input.steer)) continue;
       const source = record.source;
       const destination = record.entry.sessionId ? record.entry : record.reservation;
-      const same = this.#key(source.workspaceId, source.sessionId, source.draftId) === key ||
+      const same = this.#key(source.workspaceId, source.sessionId, source.draftId, input.steer) === key ||
         (target.sessionId && destination?.workspaceId === target.workspaceId && destination.sessionId === target.sessionId);
       if (same) throw new Error(desktopText("请先核对前一条消息。", "Resolve the previous message first."));
     }
     if (prior) this.#restored.delete(prior);
     const submittedAt = prior?.entry.submittedAt ?? new Date().toISOString();
-    const entry: OutboxEntry = { id, attempt: (prior?.entry.attempt ?? 0) + 1, submittedAt, sourceWorkspaceId: workspaceId, workspaceId: lane.workspaceId, ...(draftId && { draftId }), ...(lane.sessionId && { sessionId: lane.sessionId }), phase: lane.paused ? "paused" : "queued" };
+    const entry: OutboxEntry = { id, attempt: (prior?.entry.attempt ?? 0) + 1, submittedAt, sourceWorkspaceId: workspaceId,
+      workspaceId: lane.workspaceId, ...(draftId && { draftId }), ...(lane.sessionId && { sessionId: lane.sessionId }),
+      ...(input.steer && { steering: "direct" }), phase: lane.paused ? "paused" : "queued" };
     const source = { workspaceId, ...(sessionId && { sessionId }), ...(draftId && { draftId }) };
     const record: DeliveryRecord = { entry, source, digest, stage: lane.sessionId ? "bound" : "accepted",
       ...(prior?.reservation && { reservation: prior.reservation }),
@@ -290,8 +306,8 @@ export class ConversationCoordinator {
     return job.entry;
   }
 
-  #key(workspaceId: string, sessionId?: string, draftId?: string) {
-    return JSON.stringify([workspaceId, sessionId ? "session" : "draft", sessionId ?? draftId]);
+  #key(workspaceId: string, sessionId?: string, draftId?: string, steer = false) {
+    return JSON.stringify([workspaceId, steer ? "steer" : sessionId ? "session" : "draft", sessionId ?? draftId]);
   }
   #publish(job: Job, lane: Lane, phase: OutboxEntry["phase"], error?: string) {
     if (this.#closed || job.entry.phase === "cancelled") return;
@@ -430,11 +446,11 @@ export class ConversationCoordinator {
     lane.busy = true;
     const job = lane.jobs[0]!;
     void this.#execute(lane, job).catch(error => {
-      if (job.cancellation.signal.aborted) return;
+      if (job.cancellation.signal.aborted || job.record.entry.phase === "removed") return;
       if (error instanceof WorktreeCancelled) {
         this.#publish(job, lane, "cancelled", error.message || undefined);
         lane.jobs.shift();
-      } else if (job.entry.phase !== "submitted") {
+      } else if (job.record.entry.phase !== "submitted") {
         const unknown = error instanceof UnknownOutcome || (job.record.worktree && !lane.sessionId && job.controlGeneration !== this.#controlGeneration) || (job.entry.phase === "dispatching" && !(error instanceof NotWritten));
         if (!unknown && job.entry.phase === "dispatching") job.record.stage = "bound";
         this.#publish(job, lane, unknown ? "unknown" : "failed", unknown ? uncertain() : error?.message ?? String(error));
@@ -560,7 +576,7 @@ export class ConversationCoordinator {
       }
       if (!active()) return;
       const sessionId = lane.sessionId;
-      this.#lanes.set(this.#key(lane.workspaceId, sessionId), lane);
+      this.#lanes.set(this.#key(lane.workspaceId, sessionId, undefined, job.input.steer), lane);
       if (job.input.draftId) {
         const key = this.#key(job.input.workspaceId, undefined, job.input.draftId);
         this.#bindings.set(key, { workspaceId: lane.workspaceId, sessionId });
@@ -634,11 +650,18 @@ export class ConversationCoordinator {
           const result = lane.steer || job.input.steer
             ? await command(client, "core.steer", tagged, requestId)
             : await command(client, "turn.submit", { ...job.input.preferences, ...tagged, sessionId, ...(job.input.literal && { literal: true }) }, requestId);
-          if (job.entry.phase === "submitted") return;
+          // A removal or the native user row can arrive before this command's receipt.
+          if (terminal(job.entry.phase)) return;
           const receipt = result.submission;
           if (!exact || receipt?.clientSubmissionId !== clientSubmissionId) throw new UnknownOutcome(uncertain());
           if (receipt.delivery === "written" && receipt.itemId) commit(receipt.itemId);
-          else if (receipt.delivery === "not-written") throw new NotWritten(receipt.error ?? desktopText("消息未写入。", "Message was not written."));
+          else if (job.input.steer && receipt.delivery === "pending") {
+            // Native steering has its own FIFO. Release the lane, keeping the
+            // journal unresolved until the exact user row or removal arrives.
+            lane.jobs.shift();
+            job.entry = { ...job.entry, steering: "admitted" };
+            this.#publish(job, lane, "unknown");
+          } else if (receipt.delivery === "not-written") throw new NotWritten(receipt.error ?? desktopText("消息未写入。", "Message was not written."));
           else throw new UnknownOutcome(uncertain());
         } finally { unsubscribe(); }
       });

@@ -132,7 +132,8 @@ export type ConversationContentBlock = {
   sanitizations?: Partial<Record<ContentPart, FieldSanitizationNote>>;
 } & (
   | { type: "text"; text: string; richText?: readonly RichTextPart[]; atomReferences?: ConversationAtomReferences; truncated?: boolean; advisor?: string; severity?: "nit" | "concern" | "blocker" }
-  | { type: "thinking"; text: string; truncated?: boolean }
+  /** Only provider-authored status lines are flagged; a summary is never a title. */
+  | { type: "thinking"; text: string; titles?: true; truncated?: boolean }
   | {
       type: "toolCall";
       parentToolCallId?: string;
@@ -555,6 +556,8 @@ export type ConversationRuntimeEvent =
       messageId: string;
       blockId: string;
       blockType: "text" | "thinking";
+      /** Native thinking block contains one provider-written status title per line. */
+      titles?: true;
       /** Omitted means append; terminal obfuscation may correct earlier text. */
       updateMode?: "append" | "replace";
       delta: string;
@@ -634,7 +637,12 @@ export type ConversationRuntimeEvent =
   | {
       kind: "conversation.compaction.started";
       sessionId: SessionId;
+      /** Requested or resolved method for display; not a lifecycle discriminator. */
       action: string;
+      /** Absent on older bridges, where only `compact` unambiguously meant manual. */
+      source?: "manual" | "auto";
+      /** A background manual mode does not interrupt the foreground turn. */
+      background?: true;
     }
   | {
       kind: "conversation.compaction.completed";

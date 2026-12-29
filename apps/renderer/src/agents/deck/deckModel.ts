@@ -105,6 +105,7 @@ export function buildDeck(agents: readonly StudioAgentSnapshot[], preview: boole
     const usage = agent.usage;
     const parentId = agent.parentAgentId !== undefined && known.has(agent.parentAgentId) ? String(agent.parentAgentId) : undefined;
     const startedAt = time(agent.startedAt);
+    const task = agent.taskSummary ?? agent.assignment;
     const stage = agent.stage ?? agent.summary;
     return {
       id: agent.agentId,
@@ -117,12 +118,12 @@ export function buildDeck(agents: readonly StudioAgentSnapshot[], preview: boole
       order,
       tone,
       group: TONE_GROUP[tone],
-      statusText: presentation.status,
+      statusText: agent.queued ? (zh ? "排队中" : "Queued") : presentation.status,
       ...(presentation.model === undefined ? {} : { model: presentation.model }),
       modelLabel: presentation.modelLabel,
       fallback: agent.modelIsFallback === true,
       ...(agent.modelRole === undefined ? {} : { role: agent.modelRole }),
-      ...(agent.assignment === undefined ? {} : { task: agent.assignment }),
+      ...(task === undefined ? {} : { task }),
       ...(stage === undefined || stage === "" ? {} : { stage }),
       ...(progress === undefined ? {} : { progress }),
       ...(steps === undefined ? {} : { steps }),
@@ -165,7 +166,7 @@ export function filterDeck(rows: readonly DeckAgent[], filter: DeckFilter): { vi
   const matched = new Set<string>();
   for (const row of rows) {
     const groupOk = filter.groups.size === 0 || row.main || filter.groups.has(row.group);
-    const text = `${row.name}\n${row.task ?? ""}\n${row.stage ?? ""}\n${row.model ?? ""}\n${row.role ?? ""}`.toLowerCase();
+    const text = [row.id, row.name, row.task, row.agent.assignment, row.agent.summary, row.stage, row.model, row.role].join("\n").toLowerCase();
     if (groupOk && (query === "" || text.includes(query))) matched.add(row.id);
   }
   const byId = new Map(rows.map(row => [row.id, row]));

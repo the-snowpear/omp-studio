@@ -168,6 +168,335 @@
 @media (max-width: 700px) { .model-template-layout.is-editing { grid-template-columns: minmax(0, 1fr); } }
 .model-native-hint { margin: var(--sp-8) 0; }
 
+/* Behavior panes: Neuron Doses & Model Instructions */
+.model-behavior-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.model-behavior-head > h3 {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.model-behavior-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  width: 100%;
+  padding: var(--sp-4) 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(15px * var(--text-font-scale));
+  font-weight: var(--fw-semibold);
+  text-align: start;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.model-behavior-toggle > .icon:first-child {
+  flex: none;
+  color: var(--text-3);
+}
+
+.model-behavior-toggle > .icon:last-child {
+  flex: none;
+  color: var(--glyph-faint);
+  transition: rotate var(--dur) var(--ease-out);
+}
+
+.model-behavior-toggle[aria-expanded="true"] > .icon:last-child {
+  rotate: 90deg;
+}
+
+.model-behavior-toggle:hover > .icon:last-child {
+  color: var(--text-2);
+}
+
+.model-behavior-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.model-behavior-title,
+.model-behavior-heading {
+  display: inline-flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+
+.model-behavior-heading > .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.model-behavior-cmd {
+  padding: 1px var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+}
+
+.model-behavior-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.model-behavior-body {
+  display: grid;
+  gap: var(--sp-10);
+  margin-top: var(--sp-10);
+  animation: var(--motion-unfold);
+}
+
+.model-behavior-body > .sec-desc {
+  margin: 0;
+}
+
+.model-behavior-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-12) var(--sp-14);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-8);
+  background: var(--bg-subtle);
+  color: var(--text-3);
+}
+
+.model-behavior-empty > p {
+  margin: 0;
+}
+
+.model-dose-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-8) var(--sp-10);
+  padding: var(--sp-10) var(--sp-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface);
+}
+
+.model-dose-status[data-tone="active"] {
+  border-color: color-mix(in srgb, var(--green) 35%, transparent);
+  background: color-mix(in srgb, var(--green-soft) 45%, var(--surface));
+}
+
+.model-dose-status[data-tone="paused"] {
+  border-color: color-mix(in srgb, var(--amber) 35%, transparent);
+  background: color-mix(in srgb, var(--amber-soft) 45%, var(--surface));
+}
+
+.model-dose-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--glyph-faint);
+}
+
+.model-dose-status[data-tone="active"] .model-dose-dot {
+  background: var(--green);
+}
+
+.model-dose-status[data-tone="paused"] .model-dose-dot {
+  background: var(--amber);
+}
+
+.model-dose-selector {
+  padding: 2px var(--sp-8);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.model-dose-text {
+  flex: 1 1 14rem;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.model-dose-editor {
+  display: grid;
+  gap: var(--sp-12);
+  padding: var(--sp-12) var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface-2);
+}
+
+.model-dose-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  max-height: 9rem;
+  overflow: auto;
+  padding: var(--sp-2) 0;
+}
+
+.model-dose-presets-label {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  margin-right: var(--sp-4);
+}
+
+.model-dose-preset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  border-radius: var(--r-full);
+}
+
+.model-dose-preset-btn[data-active] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.model-dose-field {
+  display: grid;
+  gap: var(--sp-6);
+}
+
+.model-dose-field > label {
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.model-dose-input-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+
+.model-dose-input-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-instruction-group {
+  min-width: 0;
+  display: grid;
+}
+
+.model-instruction-group + .model-instruction-group {
+  border-top: 1px solid var(--border);
+}
+
+.model-instruction-group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-8) var(--sp-12);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+  min-width: 0;
+}
+
+.model-instruction-group-head > .icon {
+  flex: none;
+  color: var(--icon-folder);
+}
+
+.model-instruction-group-head > strong {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--fw-semibold);
+}
+
+.model-instruction-group-count {
+  flex: none;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-instruction-group-head > code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.model-instruction-empty {
+  margin: 0;
+  padding: var(--sp-12);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.model-instruction-at {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.model-instruction-new-fields {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.7fr) minmax(160px, 1.3fr);
+  gap: var(--sp-10);
+}
+
+.model-instruction-new-fields > label {
+  display: grid;
+  gap: var(--sp-6);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.model-instruction-edit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.model-instruction-edit-head > strong {
+  color: var(--text);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.model-instruction-group .model-template-binding { grid-template-columns: minmax(0, 1fr) auto; }
+.model-instruction-group .model-template-binding > span { grid-column: 1 / -1; }
+.model-instruction-group .model-template-binding > b { overflow-wrap: anywhere; }
+.model-instructions-pane .model-template-preview-choice .select { min-width: min(240px, 100%); }
+@media (max-width: 560px) {
+  .model-instruction-new-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 560px) {
   .model-native-access, .model-system-templates, .runtime-credentials { min-width: 0; }
   .model-template-binding > b { min-width: 0; overflow-wrap: anywhere; }

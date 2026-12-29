@@ -5,6 +5,7 @@ import type { RuntimeQueueEntry } from "../runtime-queue-protocol";
 import type { AgentSession } from "../../session/agent-session";
 import type { RuntimeQueueOperation, RuntimeQueueResult } from "../runtime-queue-protocol";
 import { SessionControlError } from "./session-control-service";
+import { releaseRemovedSubmission } from "./turn-submissions";
 import { pendingCompaction } from "./session-notices";
 
 export class StudioRuntimeQueueService {
@@ -84,10 +85,16 @@ export class StudioRuntimeQueueService {
 				: operation.kind === "session.queue.edit"
 					? this.session.editQueuedMessage(entry.id, entry.queue, operation.expectedText, operation.text)
 					: operation.kind === "session.queue.entry.remove"
-						? this.session.removeQueuedMessage({ id: entry.id }, entry.queue)
+						? this.session.takeQueuedMessage({ id: entry.id }, entry.queue)
 						: entry.queue === "followUp" && this.session.promoteQueuedMessage({ id: entry.id });
 		if (!changed)
 			throw new SessionControlError("COMMAND_BLOCKED", "The queued message changed; refresh before editing it.");
+		const removedClientSubmissionId = typeof changed === "object" ? changed.removedClientSubmissionId : undefined;
+		if (
+			removedClientSubmissionId &&
+			releaseRemovedSubmission(this.session, operation.sessionId, removedClientSubmissionId)
+		)
+			return { ...this.get(), removedClientSubmissionId };
 		return this.get();
 	}
 }

@@ -9,7 +9,7 @@ import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import type { ApiKeyResolver } from "@oh-my-pi/pi-ai";
 import { Settings } from "../src/config/settings";
 import type { AgentSession } from "../src/session/agent-session";
-import { StudioMediaService } from "../src/studio/services/media-service";
+import { describeMediaModel, StudioMediaService } from "../src/studio/services/media-service";
 import { StudioMediaFiles } from "../src/studio/services/media-files";
 import type { MediaDetail, MediaJob } from "../src/studio/media-protocol";
 
@@ -339,5 +339,17 @@ it("tries the Gemini API Nano Banana 3 before Antigravity for the default image 
 	} finally {
 		service.dispose();
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+it("reports native edit limits for both Stencil Grok models and direct xAI", () => {
+	for (const [provider, id, maxInputImages] of [
+		["stencil", "xai/grok-imagine-image-2.0", 5],
+		["stencil", "xai/grok-imagine-image", 5],
+		["xai", "grok-imagine-image", 3],
+		["xai-oauth", "grok-imagine-image", 3],
+	] as const) {
+		const image = getBundledModels(provider).find(row => row.id === id)!;
+		expect(describeMediaModel(image)).toMatchObject({ selector: `${provider}/${id}`, kind: "image", maxInputImages });
 	}
 });

@@ -14,6 +14,7 @@ export function PasteChipPreview({
   onToggleWrapped,
   onExpand,
   onSave,
+  remote,
   onClose,
 }: {
   label: string;
@@ -21,6 +22,7 @@ export function PasteChipPreview({
   onToggleWrapped?: () => void;
   onExpand?: () => void;
   onSave?: (text: string) => Promise<boolean>;
+  remote?: string | undefined;
   onClose: () => void;
 }) {
   const { resolvedLanguage } = useI18n();
@@ -62,6 +64,10 @@ export function PasteChipPreview({
     {draft !== undefined ? <>
       <textarea autoFocus className="paste-preview-body paste-preview-editor" aria-label={zh ? "粘贴内容" : "Pasted text"}
         value={draft} readOnly={saving} spellCheck={false} onChange={event => { setDraft(event.target.value); setFailed(false); }} />
+      {remote && <div className="large-paste-notice">
+        <Icon name="lock" extra="xs" />
+        <span>{zh ? "若本机检测到可能的秘密，保存会将修改后的原文发送至 " : "If a possible secret is detected locally, saving sends the edited text for protection to "}<bdi>{remote}</bdi>{zh ? " 进行保护。" : "."}</span>
+      </div>}
       {failed && <div role="alert" className="large-paste-notice">{zh ? "无法安全保存修改，原内容已保留。" : "Could not save safely. The original text was kept."}</div>}
       <div className="modal-foot paste-preview-foot">
         <button type="button" className="btn outline" onClick={dismiss} disabled={saving}>{zh ? "取消" : "Cancel"}</button>

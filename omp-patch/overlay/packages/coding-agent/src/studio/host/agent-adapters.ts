@@ -4,7 +4,8 @@ import type { AgentRegistryApi } from "../../registry/agent-registry";
 import * as crypto from "node:crypto";
 import { IrcBus } from "../../irc/bus";
 import { AgentLifecycleManager } from "../../registry/agent-lifecycle";
-import { MAIN_AGENT_ID } from "../../registry/agent-registry";
+import { runtimeText } from "../locale";
+import { nativeJobTaskRecord } from "../services/job-actions";
 import type { AgentSession } from "../../session/agent-session";
 import type { SessionEntry } from "../../session/session-entries";
 import { loadEntriesFromFile } from "../../session/session-loader";
@@ -14,7 +15,6 @@ import type { ToolSession } from "../../tools";
 import { reconstructSessionBranch } from "../services/agent-conversation-service";
 import {
 	StudioAgentHubService,
-	type StudioAgentSnapshot,
 	type StudioAgentTelemetryPort,
 	type StudioAgentUsage,
 } from "../services/agent-hub-service";
@@ -208,31 +208,21 @@ export function createStudioAgentServices(
 		widgetView: job => session.asyncJobManager?.widgets?.peek?.(job),
 		widgetCaption: job => session.asyncJobManager?.widgets?.caption(job),
 	};
-	const agentsRef = { current: undefined as StudioAgentHubService | undefined };
 	const jobs = new StudioJobService(jobsPort, registry, {
-		confirmationGate: async action =>
-			await interaction.confirm({
+		confirmationGate: action => {
+			const job = jobsPort.getJob(action.jobId);
+			const extensionAgent = job?.extension && job.agentId;
+			return interaction.confirm({
 				commandId: `job.cancel:${action.jobId}`,
-				title: "Cancel background job?",
-				message: `Cancel job ${action.jobId}?`,
+				title: runtimeText("取消后台作业？", "Cancel background job?"),
+				message: extensionAgent
+					? runtimeText(
+							`取消作业 ${action.jobId}？这可能永久终止扩展代理 ${extensionAgent}。`,
+							`Cancel job ${action.jobId}? This may permanently terminate extension agent ${extensionAgent}.`,
+						)
+					: runtimeText(`取消作业 ${action.jobId}？`, `Cancel job ${action.jobId}?`),
 				destructive: true,
-			}),
-		abortAgent: {
-			abortAgent: async agentId => {
-				const currentAgents = agentsRef.current;
-				if (currentAgents === undefined) return;
-				let snapshot: StudioAgentSnapshot;
-				try {
-					snapshot = currentAgents.get(agentId);
-				} catch {
-					return;
-				}
-				await currentAgents.kill({
-					agentId,
-					expectedGeneration: snapshot.generation,
-					callerAgentId: session.getAgentId() ?? MAIN_AGENT_ID,
-				});
-			},
+			});
 		},
 	});
 	const agents = new StudioAgentHubService(
@@ -312,11 +302,17 @@ export function createStudioAgentServices(
 					.getAllJobs()
 					.filter(candidate => candidate.type === "task" && candidate.agentId === agentId)
 					.sort((a, b) => b.startTime - a.startTime)[0];
-				return job === undefined ? undefined : taskJobProgress(job);
+				if (!job) return undefined;
+				const record = nativeJobTaskRecord(job);
+				const task = record?.description ?? record?.assignment ?? record?.task;
+				return {
+					...taskJobProgress(job),
+					...(typeof task === "string" && task.trim() ? { taskSummary: task } : {}),
+					...(job.status === "running" && (job.queued || record?.status === "pending") ? { queued: true } : {}),
+				};
 			},
 			telemetry: createStudioAgentTelemetry(registry),
 		},
 	);
-	agentsRef.current = agents;
 	return { agents, jobs };
 }

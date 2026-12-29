@@ -3,7 +3,7 @@ import { invokeUpgrade, useUpgradeAvailable } from "../runtimeUpgrade";
 import type { BtwConversation } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { createBtwPreviewHistory, getPreviewBtwTopics, getPreviewBtwTurns, previewBtwConversation } from "../preview/btwPreview";
+import { createBtwPreviewHistory, getPreviewBtwTopics, getPreviewBtwTurns, PREVIEW_ASIDE_TOPIC, previewAsideAction, previewBtwConversation } from "../preview/btwPreview";
 import type { BtwTopicSummary, BtwHistoryTurn } from "@omp-studio/client-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -45,6 +45,8 @@ export interface BtwSessionApi {
   steer?(): Promise<void>;
   readonly branchAvailable?: boolean;
   readonly activeTopicId?: string;
+  /** The live aside remains visible in the transcript while the panel browses another topic. */
+  readonly activeAside?: BtwSnapshot;
   readonly historyLoading?: boolean;
   readonly questionImages?: readonly PromptImageInput[];
   readonly historyStatus?: BtwHistoryTurn["status"];
@@ -241,8 +243,11 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
             } : {}),
           };
         }
-        if (prevDefaultAnswer && nextDefaultAnswer && row.answer === prevDefaultAnswer) {
-          return { ...row, answer: nextDefaultAnswer };
+        if (row.answer === prevDefaultAnswer && nextDefaultAnswer) {
+          const action = topicId === PREVIEW_ASIDE_TOPIC && row.injection ? previewAsideAction(index, zh) : undefined;
+          return { ...row, answer: nextDefaultAnswer, ...(action && row.injection && {
+            injection: { ...action, state: row.injection.state },
+          }) };
         }
         return row;
       }));
@@ -274,11 +279,11 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         }
       }
     }
-    setDemoSnapshot(prev => (
-      prev && prevDefaultAnswer && nextDefaultAnswer && prev.text === prevDefaultAnswer
-        ? { ...prev, text: nextDefaultAnswer }
-        : prev
-    ));
+    setDemoSnapshot(prev => {
+      if (!prev?.topicId || prev.turnIndex === undefined) return prev;
+      const turn = demoHistory.current.get(prev.topicId)?.[prev.turnIndex];
+      return turn ? { ...prev, text: turn.answer, ...(turn.injection && { injection: turn.injection }) } : prev;
+    });
   }, [input.preview, zh, selectedTopicId]);
   useEffect(() => { void refreshHistory(false); }, [refreshHistory, input.snapshot?.status]);
   useEffect(() => {
@@ -370,12 +375,15 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         setQuestion(trimmed);
         setError(undefined);
         if (marks) setNotice(zhRef.current ? "演示：未发往 Host" : "Demo: not sent to Host");
-        const topicId = !forceNewTopic && selectedTopicId ? selectedTopicId : `demo-topic-${++demoSequence.current}`;
+        const topicId = working ? PREVIEW_ASIDE_TOPIC : !forceNewTopic && selectedTopicId ? selectedTopicId : `demo-topic-${++demoSequence.current}`;
         const demoAnswer = getPreviewBtwTurns(zhRef.current)[1]!.answer;
-        const rows = [...(demoHistory.current.get(topicId) ?? []), { question: trimmed, ...(images?.length ? { images } : {}), answer: demoAnswer, status: "complete" as const, createdAt: Date.now(), updatedAt: Date.now() }];
+        const earlier = demoHistory.current.get(topicId) ?? [];
+        const injection = working ? previewAsideAction(earlier.length, zhRef.current) : undefined;
+        const rows = [...earlier, { question: trimmed, ...(images?.length ? { images } : {}), answer: demoAnswer,
+          ...(injection && { injection }), status: "complete" as const, createdAt: Date.now(), updatedAt: Date.now() }];
         demoHistory.current.set(topicId, rows);
         onTopic?.(topicId); setNewTopicDraft(false); setSelectedTopicId(topicId); setQuestionImages(images ?? []);
-        setDemoSnapshot({ ...(working && { working: true }), ephemeralId: `demo-round-${++demoSequence.current}`, topicId, question: trimmed, status: "completed", turnIndex: rows.length - 1, text: demoAnswer });
+        setDemoSnapshot({ ...(working && { working: true }), ...(injection && { injection }), ephemeralId: `demo-round-${++demoSequence.current}`, topicId, question: trimmed, status: "completed", turnIndex: rows.length - 1, text: demoAnswer });
         setTurns(rows);
         setTopics(previous => [{ topicId, question: rows[0]!.question, status: "complete", updatedAt: Date.now(), turnCount: rows.length }, ...previous.filter(row => row.topicId !== topicId)]);
         return true;
@@ -554,7 +562,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     if (input.preview) {
       const rows = turns.length && snapshot.turnIndex === turns.length - 1 ? turns
         : [{ question: snapshot.title ?? snapshot.question ?? question, answer: snapshot.text }];
-      return previewBtwConversation(snapshot.topicId, rows, !snapshot.working);
+      return previewBtwConversation(snapshot.topicId, rows, snapshot.topicId !== PREVIEW_ASIDE_TOPIC);
     }
     if (historyConversation?.topicId === snapshot.topicId && historyConversation.turn === (snapshot.turnIndex ?? 0)) {
       return historyConversation.value;
@@ -601,7 +609,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     ...(snapshot?.ephemeralId.startsWith("history:") && turns.at(-1) ? { historyStatus: turns.at(-1)!.status } : {}),
     running, canAsk: (input.preview || input.canCommand) && !pending && !running && !historyLoading,
     canCopy: !!(snapshot?.text.trim() || turns.some(turn => turn.answer.trim())),
-    ...(live?.topicId ? { activeTopicId: live.topicId } : {}), historyLoading, questionImages,
+    ...(live?.topicId ? { activeTopicId: live.topicId } : {}), ...(live?.working && { activeAside: live }), historyLoading, questionImages,
     historyAvailable, topics, turns, selectedTopicId, selectTopic, newTopic, refreshHistory,
     snapshot,
     question: snapshot?.question ?? (question !== "" ? question : (input.preview ? (input.previewQuestion ?? "") : "")),

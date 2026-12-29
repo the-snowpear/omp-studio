@@ -71,6 +71,21 @@ function setup(options: { ready?: boolean; blocked?: boolean; permission?: Promi
 }
 
 describe("dictation input lifecycle", () => {
+  it("updates only the owning recording meter and drops levels from a retired microphone", async () => {
+    const s = setup(); await s.session.start();
+    const previous = s.capture().onLevel!;
+    const changed = vi.fn(); const off = s.session.subscribe(changed);
+    previous(.7);
+    expect(s.session.levels.read().input).toBe(.7);
+    expect(changed).not.toHaveBeenCalled();
+    await s.session.stop();
+    expect(s.session.levels.read().input).toBe(0);
+    await s.session.start();
+    s.capture().onLevel!(.3); previous(.9);
+    expect(s.session.levels.read().input).toBe(.3);
+    await s.session.cancel(); off();
+    expect(s.session.levels.read().input).toBe(0);
+  });
   it("does not request a device before native readiness, and cancelled readiness cannot reopen it", async () => {
     const s = setup({ ready: false });
     const starting = s.session.start("hold");

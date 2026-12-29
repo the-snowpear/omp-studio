@@ -1,4 +1,6 @@
 import { describe, expect, it, mock } from "bun:test";
+import { __saveDirsForTests, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import type { ResetCreditAccountStatus, ResetCreditTarget } from "@oh-my-pi/pi-ai";
 import { StudioModelAuthService } from "../src/studio/services/model-auth-service";
 import { authPolicyFor } from "@oh-my-pi/pi-catalog/compat/auth";
 import { Settings } from "../src/config/settings";
@@ -156,6 +158,163 @@ describe("Studio read-only account status", () => {
 			expect(wire.includes(secret)).toBe(false);
 		service.dispose();
 	});
+});
+
+it.each(["reset", "ineligible", "lost"])(
+	"spends only the confirmed grant once and reconciles %s by reading",
+	async outcome => {
+		using temp = TempDir.createSync("studio-reset-");
+		const restore = __saveDirsForTests();
+		setAgentDir(temp.path());
+		try {
+			const provider = "openai-codex";
+			const identity = { provider, credentialId: 32, email: "fixture@example.test", orgId: "team", active: false };
+			const row: ResetCreditAccountStatus = {
+				...identity,
+				availableCount: 2,
+				credits: [
+					{ id: "private-first", status: "available" },
+					{ id: "private-second", status: "available" },
+				],
+			};
+			const list = mock(async () => [structuredClone(row)]);
+			const redeemResetCredit = mock(async (target: ResetCreditTarget) => {
+				expect(target).toMatchObject({ provider, credentialId: 32, creditId: "private-second", orgId: "team" });
+				if (outcome === "lost") throw new Error("transport lost after send");
+				return { ok: outcome === "reset", code: outcome };
+			});
+			const auth = {
+				keys: { source: () => ({ kind: "oauth" }) },
+				credentials: { list: () => [{ provider, credential: { type: "oauth" } }], reload: async () => {} },
+				oauth: { accounts: (id: string) => (id === provider ? [identity] : []), policy: () => undefined },
+				usage: { invalidate: async () => {}, reports: async () => [] },
+				resets: { list },
+			};
+			const service = new StudioAccountStatusService({
+				sessionId: "s",
+				settings: Settings.isolated(),
+				redeemResetCredit,
+				modelRegistry: { authStorage: auth, getAvailable: () => [] },
+			} as unknown as AgentSession);
+			const read = async () => (await service.get(true, true)).accounts[0]!.resets;
+			const initial = await read();
+			expect(JSON.stringify(initial)).not.toContain("private-second");
+			const input = {
+				kind: "accounts.reset.redeem",
+				sessionId: "s",
+				provider,
+				credentialId: 32,
+				creditId: initial.credits[1]!.creditId!,
+				confirmed: true,
+			} as const;
+			expect(initial.credits[1]!.redeemable).toBe(true);
+			expect((await service.redeem({ ...input, credentialId: 31 })).state).toBe("refused");
+			expect((await service.redeem({ ...input, provider: "anthropic" })).state).toBe("refused");
+			row.credits[1]!.id = "private-replacement";
+			expect((await service.redeem(input)).code).toBe("offer_changed");
+			row.credits[1]!.id = "private-second";
+			const next = { ...input, creditId: (await read()).credits[1]!.creditId! };
+			expect((await service.redeem(input)).state).toBe("refused");
+			expect(redeemResetCredit).not.toHaveBeenCalled();
+			const [result, duplicate] = await Promise.all([service.redeem(next), service.redeem(next)]);
+			expect(result.state).toBe(outcome === "lost" ? "unknown" : outcome === "reset" ? "redeemed" : "refused");
+			expect(duplicate.state).toBe("refused");
+			const status = await read();
+			expect(!!status.pending).toBe(outcome !== "ineligible");
+			if (outcome === "lost") expect(status.credits.every(item => !item.redeemable)).toBe(true);
+			row.credits.pop();
+			row.availableCount--;
+			expect((await read()).pending).toBeUndefined();
+			expect((await service.redeem(next)).state).toBe("refused");
+			expect(redeemResetCredit).toHaveBeenCalledTimes(1);
+			service.dispose();
+		} finally {
+			restore();
+		}
+	},
+);
+
+it("retains the last reset balance during provider backoff without offering stale credit", async () => {
+	const provider = "stencil";
+	const account = { provider, credentialId: 7, active: false, accountId: "pass" };
+	let held = false;
+	const list = mock(async () => [
+		{
+			...account,
+			availableCount: 1,
+			redeemableCount: 1,
+			credits: [{ id: "grant", usable: true }],
+			...(held ? { error: "429", retryAfterMs: 30_000 } : {}),
+		},
+	]);
+	const auth = {
+		keys: { source: () => ({ kind: "oauth" }) },
+		credentials: { list: () => [{ provider, credential: { type: "oauth" } }] },
+		oauth: { accounts: (id: string) => (id === provider ? [account] : []), policy: () => undefined },
+		usage: { invalidate: async () => {}, reports: async () => [] },
+		resets: { list },
+	};
+	const service = new StudioAccountStatusService({
+		sessionId: "s",
+		settings: Settings.isolated(),
+		modelRegistry: { authStorage: auth, getAvailable: () => [] },
+	} as unknown as AgentSession);
+	expect((await service.get(true, true)).accounts[0]?.resets.credits[0]?.redeemable).toBe(true);
+	held = true;
+	await service.get(true, true);
+	const status = (await service.get(true, true)).accounts[0]!.resets;
+	expect(status.retryAt).toBeGreaterThan(Date.now());
+	expect(status.availableCount).toBe(1);
+	expect(status.credits[0]!.redeemable).toBe(false);
+	expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("keeps signed balances, native overage and metering notes on the actual key source", async () => {
+	const provider = "neuralwatt";
+	const auth = {
+		credentials: { list: () => [{ provider, id: 55, credential: { type: "api_key", key: "private-key" } }] },
+		keys: { source: () => ({ kind: "env", concrete: true, envVar: "NEURALWATT_API_KEY" }) },
+		oauth: { accounts: () => [] },
+		sessions: { sticky: () => ({ credentialId: 55 }) },
+		usage: {
+			invalidate: async () => {},
+			reports: async () => [
+				{
+					provider,
+					fetchedAt: 100,
+					notes: ["Metered this month: 1 kWh"],
+					limits: [
+						{
+							id: "subscription",
+							label: "Subscription",
+							scope: { provider },
+							status: "warning",
+							amount: { unit: "kwh", used: 12, limit: 10, usedFraction: 1 },
+						},
+						{ id: "credits", label: "Credits", scope: { provider }, amount: { unit: "usd", remaining: -1.25 } },
+					],
+				},
+			],
+		},
+	};
+	const service = new StudioAccountStatusService({
+		sessionId: "s",
+		model: { provider },
+		modelRegistry: { authStorage: auth, getAvailable: () => [] },
+	} as unknown as AgentSession);
+	const { accounts } = await service.get(true, true);
+	expect(accounts[0]).toMatchObject({ origin: "api_key", credentialId: 55, activeCredential: false, limits: [] });
+	expect(accounts[1]).toMatchObject({
+		origin: "env",
+		envVar: "NEURALWATT_API_KEY",
+		activeCredential: true,
+		notes: ["Metered this month: 1 kWh"],
+		limits: [
+			{ usedFraction: 1.2, status: "warning", amount: { unit: "kwh" } },
+			{ amount: { unit: "usd", remaining: -1.25 } },
+		],
+	});
+	expect(JSON.stringify(accounts)).not.toContain("private-key");
 });
 
 it.each([undefined, "Provider unavailable"])(

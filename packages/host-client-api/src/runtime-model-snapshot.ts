@@ -7,6 +7,7 @@ export interface RuntimeModelReadTarget {
   /** Runtime id/epoch, session, workspace, locale and Host model-write generation. */
   readonly key: string;
   readonly sessionId: string;
+  readonly revalidate?: boolean;
   readonly isCurrent: () => boolean;
   readonly read: (operation: ModelAvailableOperation) => Promise<ModelAvailablePage | { released: boolean }>;
 }
@@ -29,7 +30,7 @@ export class RuntimeModelSnapshotReads {
   ): Promise<ModelConfigReadModel> {
     let pending = this.#pending.get(target.owner);
     if (!pending) { pending = new Map(); this.#pending.set(target.owner, pending); }
-    const key = JSON.stringify([target.key, target.sessionId]);
+    const key = JSON.stringify([target.key, target.sessionId, target.revalidate === true]);
     for (let attempt = 0; ; attempt++) {
       assertTarget(target, signal);
       const shared = pending.get(key);
@@ -77,7 +78,8 @@ export class RuntimeModelSnapshotReads {
     signal: AbortSignal,
     publish: (first: ModelAvailablePage) => void,
   ): Promise<ModelConfigReadModel> {
-    const page = target.read({ kind: "models.available.read", sessionId: target.sessionId, limit: 200 });
+    const page = target.read({ kind: "models.available.read", sessionId: target.sessionId, limit: 200,
+      ...(target.revalidate && { revalidate: true }) });
     const loading = Promise.resolve().then(loadConfig);
     void loading.catch(() => {}); // The first page may fail independently.
     const first = await page as ModelAvailablePage;

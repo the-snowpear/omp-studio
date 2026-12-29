@@ -5,10 +5,10 @@ import { hostErrorMessage } from "../hostError";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
-import { formatCapturedAt } from "./contextViewMath";
+import { allocateUsage, formatCapturedAt } from "./contextViewMath";
 import { useConversationView } from "../conversationWorkspace/Context";
 import { previewChatInspector } from "../preview/chatModePreview";
-import { PREVIEW_CONTEXT_VIEW, previewContextEntries, previewContextText, previewContextSourceMarkers } from "../preview/contextViewPreview";
+import { previewContextView, previewContextEntries, previewContextText, previewContextSourceMarkers } from "../preview/contextViewPreview";
 import { ContextCategoryList } from "./ContextCategoryList";
 import { ContextEntryList } from "./ContextEntryList";
 import { ContextEntryPane } from "./ContextEntryPane";
@@ -59,8 +59,11 @@ export function ContextInspector({
   const [snapshot, setSnapshot] = useState<{ key: string; index: ContextViewIndex }>();
   const [phase, setPhase] = useState<Phase>("idle");
   const [attempt, setAttempt] = useState(0);
-  const snapshotKey = JSON.stringify([opened, preview, sessionId, sourceKey, attempt, available, previewLocale]);
-  const index = snapshot?.key === snapshotKey ? snapshot.index : undefined;
+  const snapshotKey = JSON.stringify([opened, preview, sessionId, sourceKey, attempt, available]);
+  const previewIndex = useMemo(() => opened && preview ? chat?.index ?? previewContextView(sourceKey, zh) : undefined,
+    [opened, preview, sourceKey, attempt, chat, zh]);
+  const index = preview ? previewIndex : snapshot?.key === snapshotKey ? snapshot.index : undefined;
+  const allocation = useMemo(() => index ? allocateUsage(index.categories, index.usedTokens) : undefined, [index]);
   const [category, setCategory] = useState<ContextCategoryId>("system-prompt");
   const [childKey, setChildKey] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState("");
@@ -105,11 +108,9 @@ export function ContextInspector({
     setError("");
     setReading(false);
     if (!opened) return;
-    if (preview) {
-      const index = chat?.index ?? PREVIEW_CONTEXT_VIEW;
-      setSnapshot({ key: snapshotKey, index });
+    if (previewIndex) {
       setPhase("ready");
-      setCategory(index.categories.find(item => item.openable !== false && item.entries > 0)?.id ?? "system-prompt");
+      setCategory(previewIndex.categories.find(item => item.openable !== false && item.entries > 0)?.id ?? "system-prompt");
       return;
     }
     if (!sessionId) {
@@ -148,8 +149,8 @@ export function ContextInspector({
           .query("context.view.release", { sessionId: acquired.sessionId, snapshotId: acquired.snapshotId })
           .catch(() => {});
     };
-    // `t` is read once per open on purpose: a language switch must not re-sample the history.
-  }, [opened, preview, sessionId, sourceKey, client, attempt, available, unavailableReason, previewLocale, chat]);
+    // Locale changes refresh preview text, not the selection or the native snapshot.
+  }, [opened, preview, sessionId, sourceKey, client, attempt, available, unavailableReason]);
 
   const read = async (entry: ContextEntrySummary, offset?: number) => {
     if (!index) return;
@@ -203,6 +204,7 @@ export function ContextInspector({
     const generation = ++listGeneration.current;
     bodyGeneration.current++;
     const focusEntryId = sourceFocus?.category === category ? sourceFocus.entryId : undefined;
+    const previewSelection = preview ? selected?.id : undefined;
     setSelected(undefined);
     setBody("");
     setSourceMarkers([]);
@@ -228,7 +230,8 @@ export function ContextInspector({
         setTotal(rows.length);
         setNextOffset(undefined);
         setListState("idle");
-        const target = focusEntryId ? rows.find(entry => entry.id === focusEntryId) : rows[0];
+        const target = focusEntryId ? rows.find(entry => entry.id === focusEntryId)
+          : rows.find(entry => entry.id === previewSelection) ?? rows[0];
         if (target) void read(target);
         else if (focusEntryId) setError(t("contextViewer.entry.sourceUnavailable"));
         return;
@@ -326,12 +329,13 @@ export function ContextInspector({
             </button>
           </div>
         </header>
-        {index ? <ContextOverview index={index} compact={compact || narrow} /> : null}
+        {index ? <ContextOverview index={index} allocation={allocation} compact={compact || narrow} /> : null}
         {index ? (
           <div className="cv-body">
             <aside className="cv-left" inert={narrow && reading}>
               <ContextCategoryList
                 index={index}
+                allocation={allocation}
                 category={category}
                 childKey={childKey}
                 onSelect={(nextCategory, nextChildKey) => {

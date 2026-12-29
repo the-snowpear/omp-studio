@@ -29,7 +29,7 @@ export function previewChatInspector(threadId: string | undefined, config: ChatS
   const usedTokens = categories.reduce((n, category) => n + category.tokens, 0);
   const index: ContextViewIndex = { sessionId: threadId ?? "chat-draft", snapshotId: "preview-chat-context",
     capturedAt: "2026-10-28T10:00:00Z", contextWindow, usedTokens, freeTokens: contextWindow - usedTokens,
-    bufferTokens: 0, thresholdTokens: null, savedTokens: 0, truncated: false, categories };
+    contextTokensSource: "estimate", bufferTokens: 0, thresholdTokens: null, savedTokens: 0, truncated: false, categories };
   const systemPromptTokens = system.tokens;
   const context: NonNullable<SessionTelemetrySnapshot["context"]> = { contextWindow, usedTokens, percent: usedTokens / contextWindow * 100,
     anchored: false, systemPromptTokens, messagesTokens: usedTokens - systemPromptTokens, systemToolsTokens: 0, systemContextTokens: 0, skillsTokens: 0 };

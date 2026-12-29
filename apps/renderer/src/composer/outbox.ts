@@ -22,15 +22,16 @@ export type Delivery = {
   problem?: "storage" | "attachment" | "secret" | "legacy" | "missing";
 };
 const empty: readonly Delivery[] = [];
-const queueKey = ({ workspaceId, sessionId, draftId }: ConversationSubmission) =>
-  JSON.stringify([workspaceId, sessionId ?? null, draftId ?? null]);
+const queueKey = ({ workspaceId, sessionId, draftId, steer }: ConversationSubmission) =>
+  JSON.stringify([workspaceId, sessionId ?? null, draftId ?? null, steer === true]);
 function sameQueue(item: Delivery, input: ConversationSubmission) {
   const { entry } = item;
+  if (Boolean(entry.steering || item.input?.steer) !== Boolean(input.steer)) return false;
   return (item.input && queueKey(item.input) === queueKey(input)) ||
     (input.sessionId && entry.workspaceId === input.workspaceId && entry.sessionId === input.sessionId) ||
     (input.draftId && entry.draftId === input.draftId && (entry.sourceWorkspaceId ?? entry.workspaceId) === input.workspaceId);
 }
-const blocked = (entry: OutboxEntry) => ["failed", "paused", "unknown", "cancelled"].includes(entry.phase);
+const blocked = (entry: OutboxEntry) => entry.steering !== "admitted" && ["failed", "paused", "unknown", "cancelled"].includes(entry.phase);
 const targetOf = ({ workspaceId, sessionId, draftId }: Pick<ConversationSubmission, "workspaceId" | "sessionId" | "draftId">) =>
   ({ workspaceId, ...(sessionId && { sessionId }), ...(draftId && { draftId }) });
 
@@ -121,7 +122,7 @@ export class Outbox {
     if (current?.transfer === "host" && displayed && !current.cancelling && !current.problem &&
         !entry.launch && !displayed.launch && entry.phase === displayed.phase && entry.error === displayed.error &&
         entry.workspaceId === displayed.workspaceId && entry.sessionId === displayed.sessionId &&
-        entry.attempt === displayed.attempt && entry.itemId === displayed.itemId) return;
+        entry.attempt === displayed.attempt && entry.itemId === displayed.itemId && entry.steering === displayed.steering) return;
     this.#project(entry);
   }
 
@@ -318,6 +319,7 @@ export class Outbox {
     this.book.protectSubmission(input, snapshot);
     const previous = this.#items.get(id)?.entry;
     const entry: OutboxEntry = { id, ...targetOf(input), phase: "queued", sourceWorkspaceId: input.workspaceId,
+      ...(input.steer && { steering: "direct" }),
       ...(previous?.sessionId && { sessionId: previous.sessionId, workspaceId: previous.workspaceId }) };
     this.#changes?.add(id);
     this.#set({ entry, snapshot, input, bound, transfer: "local" });

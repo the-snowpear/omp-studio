@@ -13,6 +13,40 @@ import { type TestResultView } from "./types";
 import { thinkingMenuAnchor } from "./RoleControls";
 import { useOverlayPresence } from "../../pageTransition";
 
+/** These are model IDs in this provider, not selectors. OMP resolves matching rules. */
+export function ModelOverrideRules({ keys, onEdit, onRemove }: {
+  keys: string[]; onEdit: (key: string) => void; onRemove: (key: string) => void;
+}) {
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const [text, setText] = useState("");
+  const key = text.trim();
+  const label = zh ? "模型 ID 或通配模式" : "Model ID or wildcard";
+  return <details className="mp-advanced">
+    <summary data-marker="none"><span className="tw"><Icon name="chevron-r" extra="sm" /></span>
+      {zh ? "模型覆盖规则" : "Model overrides"}<span className="hint">modelOverrides · {keys.length}</span>
+    </summary>
+    <div className="adv-body">
+      <p className="sec-desc">{zh
+        ? "* 可匹配一组模型。OMP 按文件顺序合并匹配的规则，最后应用精确 ID 的设置。"
+        : "Use * to match a family. OMP merges matching rules in file order, then applies the exact model ID."}</p>
+      <div className="kv-row">
+        <label className="k">{label}</label>
+        <input className="input mono" aria-label={label} placeholder="codex/gpt-6*" value={text} onChange={event => setText(event.target.value)}
+          onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); if (key) onEdit(key); } }} />
+        <button type="button" className="btn small outline" disabled={!key} onClick={() => onEdit(key)}>
+          {keys.includes(key) ? t("common.edit") : zh ? "添加规则" : "Add rule"}
+        </button>
+      </div>
+      {keys.map(id => <div className="kv-row" key={id}>
+        <code className="ellipsis" data-tip={id}>{id}</code><span className="spacer" />
+        <button type="button" className="icon-btn small" aria-label={`${t("common.edit")} ${id}`} onClick={() => onEdit(id)}><Icon name="pencil" extra="sm" /></button>
+        <button type="button" className="icon-btn small" aria-label={`${t("common.delete")} ${id}`} onClick={() => onRemove(id)}><Icon name="trash" extra="sm" /></button>
+      </div>)}
+    </div>
+  </details>;
+}
+
 /**
  * Inline connection-test result inside a provider card. Mounts collapsed
  * (grid row 0fr) and expands one frame later, so the card stretches down

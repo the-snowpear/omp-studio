@@ -1,3 +1,5 @@
+import type { ContextUsageFacts, ServerToolUsage } from "./telemetry.js";
+
 export type ContextCategoryId = "system-prompt" | "instruction-files" | "skills" | "built-in-tools" | "custom-tools" | "user-messages" | "assistant-messages" | "assistant-thinking" | "tool-calls" | "tool-output";
 
 /** UTF-16 offsets in a returned page of redacted text; links carry a native entry identity. */
@@ -42,7 +44,10 @@ export interface ContextCategorySummary {
 export interface ContextSnapcompactSummary { visionCapable: boolean; savedTokens: number }
 export interface ContextModelSummary { id: string; name?: string }
 
-export interface ContextViewIndex {
+export interface ContextViewIndex extends ContextUsageFacts {
+  anchored?: boolean;
+  /** Latest completed response; counts are not part of the token allocation. */
+  server?: ServerToolUsage;
   sessionId: string; snapshotId: string; capturedAt: string;
   contextWindow: number; usedTokens: number; freeTokens: number; bufferTokens: number; thresholdTokens: number | null;
   savedTokens: number; truncated: boolean; categories: ContextCategorySummary[];

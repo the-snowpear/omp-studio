@@ -13,7 +13,7 @@ const KEY_GROUPS: Readonly<Record<string, ActiveSettingsGroup>> = {
   "auth.broker.url": "permissions", "auth.broker.token": "permissions", "auth.accountPolicies": "permissions",
   "toolInterceptor.rules": "permissions", "bashInterceptor.patterns": "permissions", "task.peerMessaging": "tasks",
   "launch.ownerNotifications": "general", "startup.modelScopeNotice": "general", "images.noAutoResize": "interaction",
-  "images.questionRouting": "models", "thinkingProgressUpdates": "interaction", "speech.cloud": "voice",
+  "images.questionRouting": "models", "thinkingProgressUpdates": "interaction", "thinkingTitles": "interaction", "speech.cloud": "voice",
   "live.sleepPrevention": "voice", "providers.anthropic.cacheKeepalive": "models", "providers.openaiExternalWebAccess": "models",
   "git.childRepoDiscovery": "files", "ssh.multiplexing": "files", "compaction.modelThresholds": "context",
   "compaction.handoffTimeoutSeconds": "context", "compaction.summaryMaxTokens": "context",

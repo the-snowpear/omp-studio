@@ -20,6 +20,8 @@ it("ignores transport cursor updates but follows the selected model session", ()
   act(() => { for (let n = 0; n < 1000; n++) listener!({ ...state, connection: { ...state.connection, cursor: String(n) as never } }); });
   expect(result.current).toBe(before);
   expect(renders).toBe(rendersBefore);
+  act(() => listener!({ ...state, entities: { ...state.entities, snapshot: { ...state.entities.snapshot, modelCatalogRevision: 2 } } }));
+  expect(result.current.modelCatalogRevision).toBe(2);
   act(() => { state = { ...state, entities: { ...state.entities, snapshot: { ...state.entities.snapshot, sessionId: "next" as never } } }; listener!(state); });
   expect(result.current.sessionId).toBe("next");
   expect(state.connection.selected?.sessionId).toBe(contractFixtures.bootstrap.selected?.sessionId);

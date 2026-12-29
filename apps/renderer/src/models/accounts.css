@@ -6,7 +6,11 @@
 .account-status-bar > p { flex: 1 1 280px; margin: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-10); }
 .account-status-time { color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .account-status-bar .btn { display: inline-flex; align-items: center; gap: var(--sp-6); }
-.account-status-alert { margin: 0 0 var(--sp-12); padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--red-soft); color: var(--red); font-size: var(--fs-12); }
+.account-status-alert { margin: 0 0 var(--sp-12); padding: var(--sp-8) var(--sp-12); border-radius: var(--r-6); background: var(--red-soft); color: var(--red); font-size: var(--fs-12); line-height: 1.55; }
+.account-status-alert.is-dismissible { display: flex; align-items: flex-start; gap: var(--sp-10); }
+.account-status-alert-body { flex: 1; min-width: 0; }
+.account-status-alert-body p { margin: var(--sp-2) 0 0; }
+.account-status-alert.is-dismissible > .btn { flex: none; margin-inline-start: auto; }
 .account-status-alert.is-warn { background: var(--amber-soft); color: var(--amber); }
 
 .account-cards { display: grid; gap: var(--sp-12); min-width: 0; }
@@ -63,7 +67,14 @@
 .account-reset-window > .select { width: 100%; min-width: 0; }
 .account-credits { list-style: none; display: grid; gap: var(--sp-4); margin: 0; padding: 0; }
 .account-credits li { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4) var(--sp-8); font-size: var(--fs-12); }
-.account-credit-title { color: var(--text); }
+.account-credit-title { color: var(--text); overflow-wrap: anywhere; }
+.account-credits li, .account-quota p, .account-quota-note { overflow-wrap: anywhere; }
+.account-credit-action { margin-inline-start: auto; }
+.account-credit-confirm { display: grid; flex: 1 0 100%; min-width: 0; gap: var(--sp-8); padding: var(--sp-12); border: 1px solid var(--accent-border); border-radius: var(--r-6); background: var(--surface-2); }
+.account-credit-confirm p, .account-quota-note { margin: 0; line-height: 1.55; }
+.account-credit-actions { display: flex; flex-wrap: wrap; gap: var(--sp-8); justify-content: end; }
+.account-status-alert.is-success { background: var(--green-soft); color: var(--green); }
+.account-budget-table .is-overdrawn, .account-quota .is-overdrawn { color: var(--red); font-weight: var(--fw-semibold); }
 .account-policy-help { color: var(--text-3); font-size: var(--fs-11); }
 .account-policy-help > summary { display: inline-flex; align-items: center; gap: var(--sp-4); cursor: pointer; }
 .account-policy-help > summary:hover { color: var(--text-2); }
@@ -78,6 +89,7 @@
 
 .account-card-head > b, .account-policy-line, .account-status-alert { overflow-wrap: anywhere; }
 .account-quota-value { flex: none; white-space: nowrap; }
+.account-quota-value.is-overdrawn { color: var(--red); }
 .account-resets-head { flex-wrap: wrap; }
 .account-budgets, .account-budget-table { min-width: 0; max-width: 100%; }
 

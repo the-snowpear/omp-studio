@@ -20,6 +20,7 @@ export type Runtime195Feature =
   | "secrets.session.list"
   | "secrets.session.remove"
   | "session.handoff.local"
+  | "session.handoff.local.save"
   | "loop.draftHold"
   | "session.tree.graph"
   | "session.rewind.fineGrained"
@@ -70,6 +71,7 @@ export function resolveRuntimeCapabilities({ version, manifest, preview = false 
       if (preview) return true;
       const grade = grades.get(feature);
       if (grade !== undefined) return grade !== "unavailable";
+      if (feature === "session.handoff.local.save") return false;
       return runtime195 && (!manifest || feature === "session.capabilities" || feature === "request.stall");
     },
   };

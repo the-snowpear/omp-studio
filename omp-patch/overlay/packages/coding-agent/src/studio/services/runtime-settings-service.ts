@@ -61,6 +61,7 @@ import {
 	cfgConfirmExit,
 	cfgConfirmInterrupt,
 	cfgContinueShortcuts,
+	cfgPasteAutoFileThreshold,
 	cfgPasteLargeMenuThreshold,
 } from "../../modes/settings";
 import { isServiceTierInheritSettingValue } from "../../config/service-tier";
@@ -259,6 +260,7 @@ const RUNTIME_SETTING_HANDLES = {
 	"input.confirmInterrupt": cfgConfirmInterrupt,
 	"input.continueShortcuts": cfgContinueShortcuts,
 	"paste.largeMenuThreshold": cfgPasteLargeMenuThreshold,
+	"paste.autoFileThreshold": cfgPasteAutoFileThreshold,
 };
 type SettingValue<K extends keyof typeof RUNTIME_SETTING_HANDLES> = DefinitionValue<
 	(typeof RUNTIME_SETTING_HANDLES)[K]["definition"]
@@ -301,6 +303,7 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
 		"input.confirmInterrupt",
 		"input.continueShortcuts",
 		"paste.largeMenuThreshold",
+		"paste.autoFileThreshold",
 	] as const),
 ];
 
@@ -340,6 +343,7 @@ export interface StudioRuntimeSettingsSnapshot extends Required<GuiSettingsSnaps
 	"input.confirmInterrupt": SettingValue<"input.confirmInterrupt">;
 	"input.continueShortcuts": SettingValue<"input.continueShortcuts">;
 	"paste.largeMenuThreshold": number;
+	"paste.autoFileThreshold": number;
 }
 
 export interface StudioRuntimeSettingsActivation {
@@ -405,6 +409,7 @@ export function isStudioRuntimeSettingValue(
 		case "mcp.startupTimeoutMs":
 		case "images.questionTimeoutMs":
 		case "paste.largeMenuThreshold":
+		case "paste.autoFileThreshold":
 			return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
 		case "task.agentServiceTierOverrides":
 			return (
@@ -576,6 +581,7 @@ export class StudioRuntimeSettingsService {
 			"input.confirmInterrupt": cfgConfirmInterrupt.get(this.session.settings),
 			"input.continueShortcuts": cfgContinueShortcuts.get(this.session.settings),
 			"paste.largeMenuThreshold": cfgPasteLargeMenuThreshold.get(this.session.settings),
+			"paste.autoFileThreshold": cfgPasteAutoFileThreshold.get(this.session.settings),
 		};
 	}
 

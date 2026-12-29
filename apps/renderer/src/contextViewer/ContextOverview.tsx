@@ -1,12 +1,13 @@
 import { useMemo } from "react";
 import type { ContextViewIndex } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
-import { allocateUsage, compactTokens, formatCapturedAt, meterSegments } from "./contextViewMath";
+import { compactTokens, contextSourceLabel, formatCapturedAt, meterSegments, serverToolLabel } from "./contextViewMath";
 
 /** Top band: usage share, occupancy meter with the compaction threshold, and the facts behind the numbers. */
-export function ContextOverview({ index, compact = false }: { index: ContextViewIndex; compact?: boolean }) {
+export function ContextOverview({ index, allocation, compact = false }: { index: ContextViewIndex; allocation: ReadonlyMap<string, number> | undefined; compact?: boolean }) {
   const { t, resolvedLanguage } = useI18n();
-  const allocation = useMemo(() => allocateUsage(index.categories, index.usedTokens), [index]);
+  const zh = resolvedLanguage === "zh";
+  const server = serverToolLabel(index.server, zh);
   const segments = useMemo(() => meterSegments(index, allocation), [index, allocation]);
   const window = index.contextWindow;
   const percent = window > 0 ? (index.usedTokens / window) * 100 : 0;
@@ -27,7 +28,7 @@ export function ContextOverview({ index, compact = false }: { index: ContextView
             <span>%</span>
           </strong>
           <div className="cv-used-meta">
-            <span>{t("contextViewer.overview.used")}</span>
+            <span>{index.contextTokensSource ? contextSourceLabel(index, zh) : t("contextViewer.overview.used")}</span>
             <b>
               {compactTokens(index.usedTokens)} / {compactTokens(window)}
             </b>
@@ -40,7 +41,7 @@ export function ContextOverview({ index, compact = false }: { index: ContextView
             aria-label={t("contextViewer.a11y.meter")}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={Math.round(percent * 10) / 10}
+            aria-valuenow={Math.min(100, Math.round(percent * 10) / 10)}
             aria-valuetext={`${t("contextViewer.overview.used")} ${index.usedTokens.toLocaleString()} / ${window.toLocaleString()} tokens · ${percent.toFixed(1)}%`}
           >
             {segments.map(segment => (
@@ -97,6 +98,11 @@ export function ContextOverview({ index, compact = false }: { index: ContextView
             <b>{compactTokens(index.savedTokens)}</b>
           </p>
         ) : null}
+        {index.serverContextTokens !== undefined && index.serverContextTokens !== index.usedTokens ? <p>
+          <span>{zh ? "服务端报告" : "Server report"}</span><b>{compactTokens(index.serverContextTokens)}</b>
+        </p> : null}
+        {server ? <p className="cv-note">{server}</p> : null}
+        {index.toolSchemasInContext === false ? <p className="cv-note">{zh ? "工具定义由服务端管理，不占用上下文。" : "Server-managed tool definitions do not occupy context."}</p> : null}
         <p className="cv-note">{t("contextViewer.overview.attribution")}</p>
       </div>
       </details>

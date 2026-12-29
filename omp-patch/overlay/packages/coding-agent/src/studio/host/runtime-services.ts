@@ -17,7 +17,7 @@ import { StudioIdleMaintenance } from "../services/idle-maintenance-service";
 import { StudioExtensionModes } from "../services/extension-modes";
 import { StudioCfgService } from "../services/cfg-service";
 import { createStudioAuthBroker } from "../services/auth-broker-service";
-import { cfgBtwInject, cfgSteeringTarget, cfgLoopConditionTimeoutMs, cfgLoopMode } from "../../modes/settings";
+import { cfgBtwInject, cfgLoopConditionTimeoutMs, cfgLoopMode } from "../../modes/settings";
 import { StudioLiveAudioService } from "../services/live-audio-service";
 import { expandModelMentionTags } from "../../session/model-mention-syntax";
 import { StudioWorkbenchService } from "../services/workbench-service";
@@ -43,6 +43,7 @@ import { StudioForkGrantsService } from "../services/fork-grants-service";
 import { StudioRewindService } from "../services/rewind-service";
 import { StudioHandoffService } from "../services/handoff-service";
 import { StudioInteractionGateway } from "../services/interaction-port";
+import { bindTextToolConsent } from "../services/text-tool-consent";
 import { StudioLiveService, type StudioLiveSessionFactory } from "../services/live-service";
 import { StudioLoopService } from "../services/loop-service";
 import { StudioModeControlService } from "../services/mode-control-service";
@@ -169,6 +170,12 @@ export function createStudioRuntimeServices({
 	const interaction = new StudioInteractionGateway((message, level) =>
 		session.emitNotice(level, message, "extension"),
 	);
+	let unbindTextTools = bindTextToolConsent(session, interaction);
+	const attachApprovals = () => {
+		attachApprovalObserver(session, interaction);
+		unbindTextTools();
+		unbindTextTools = bindTextToolConsent(session, interaction);
+	};
 	const idleMaintenance = new StudioIdleMaintenance(
 		session,
 		loop,
@@ -230,7 +237,8 @@ export function createStudioRuntimeServices({
 		injectEnabled: () => cfgBtwInject.get(session.settings),
 		sendInjection: (text, sessionId, images, signal) =>
 			sendStudioBtwInjection(session, text, sessionId, images, signal),
-		asideEnabled: () => cfgSteeringTarget.get(session.settings) === "aside" && session.isRunActive,
+		// steeringTarget is the Enter default, not a restriction on explicit working questions.
+		asideEnabled: () => session.isRunActive,
 		returnQuestions: (id, pending, stopped) => returnAsideQuestions(session, id, pending, stopped),
 	});
 	workbench.runtimeFeatures.injectBtw = id => btw.inject(id);
@@ -397,7 +405,7 @@ export function createStudioRuntimeServices({
 					btw.endWorkingSpan(true);
 					modes.restorePrecise();
 					attachQueueCapture();
-					attachApprovalObserver(session, interaction);
+					attachApprovals();
 					session.scheduledPrompts?.start();
 					const nextSessionId = session.sessionManager.getSessionId();
 					if (nextSessionId !== loopSessionId) {
@@ -422,7 +430,7 @@ export function createStudioRuntimeServices({
 		if (nextGeneration === boundWorkerGeneration) return;
 		boundWorkerGeneration = nextGeneration;
 		attachQueueCapture();
-		attachApprovalObserver(session, interaction);
+		attachApprovals();
 		if (typeof session.sessionManager.clearReservedMessageIds === "function") {
 			session.sessionManager.clearReservedMessageIds();
 		}
@@ -484,6 +492,7 @@ export function createStudioRuntimeServices({
 			credentialBroker.close();
 			performanceSampler.dispose();
 			unsubscribeQueueCapture();
+			unbindTextTools();
 			session.extensionRunner?.setApprovalResolutionObserver?.(undefined);
 			timeTravel.dispose();
 			session.setBeforeNextUserTurn(undefined);

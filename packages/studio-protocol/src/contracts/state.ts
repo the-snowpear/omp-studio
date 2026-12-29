@@ -71,6 +71,8 @@ export interface FastState {
   enabled: boolean;
   /** Whether the active model currently realizes priority/fast. */
   active?: boolean;
+  /** Whether turning Fast on changes requests. Older runtimes omit this. */
+  supported?: boolean;
 }
 
 export interface PrewalkState {
@@ -228,10 +230,13 @@ export interface OperatorStateSnapshot {
   /** Effective tool approval mode of the Runtime (override layer first). */
   approvalMode: ApprovalMode;
   plan?: PlanState;
+  todoPlan?: StudioAgentSnapshot["todoPlan"];
   goal?: GoalState;
   vibe?: VibeState;
   loop?: LoopState;
   retry?: RetryState;
+  /** Increments as native model discovery lands. Absent on legacy runtimes. */
+  modelCatalogRevision?: number;
   /** Active session model; absent before the first model resolves. */
   model?: SessionModelState;
   /**

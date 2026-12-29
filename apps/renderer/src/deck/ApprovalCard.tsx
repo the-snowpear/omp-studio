@@ -18,6 +18,7 @@ export function ApprovalCard({
   disabled,
   submitError,
   onAllow,
+  onAllowForModel,
   onAlways,
   onGrant,
   onDeny,
@@ -28,6 +29,7 @@ export function ApprovalCard({
   disabled?: boolean;
   submitError?: ReactNode;
   onAllow: () => void;
+  onAllowForModel?: () => void;
   onAlways: () => void;
   /** Remember a Runtime-offered grant for this session (`always: false`) or across sessions. */
   onGrant?: (scope: "folder" | "target", always: boolean) => void;
@@ -39,6 +41,7 @@ export function ApprovalCard({
   const { resolvedLanguage } = useI18n(); const zh = resolvedLanguage === "zh";
   const canSession = Boolean(view.configuration) || view.session !== undefined;
   const config = view.configuration;
+  const textTools = view.textToolModel !== undefined;
   const strict = useInputPreferences()["tools.approvalKeys"] === "strict";
   const approveShortcut = formatShortcut(SHORTCUTS.followUp, "hint");
   const riskLabel = view.risk === "high" ? zh ? "高风险" : "High risk" : view.risk === "medium" ? zh ? "中风险" : "Medium risk" : zh ? "低风险" : "Low risk";
@@ -51,7 +54,12 @@ export function ApprovalCard({
         rememberBtnRef.current?.focus();
         return;
       }
-      if (!strict) return;
+      if (textTools && event.key !== "Escape") {
+        // A generic approval accelerator is not a click on the persistent grant.
+        if (event.key === "Enter" && isPrimaryModifier(event)) { event.preventDefault(); event.stopPropagation(); }
+        return;
+      }
+      if (!strict && !textTools) return;
       if (!["Enter", " ", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
       event.preventDefault(); event.stopPropagation();
       if (disabled) return;
@@ -68,6 +76,7 @@ export function ApprovalCard({
         </span>
       </div>
       <div className="approval-body">
+        {textTools ? <p className="dk-config-key"><code>{view.textToolModel}</code></p> : null}
         <QuestionText>{view.title}</QuestionText>
         {view.command ? (
           <div className="codeblock dk-cmd"><span className="dk-prompt" aria-hidden="true">$</span><div className="c-cmd">{view.command}</div></div>
@@ -94,7 +103,10 @@ export function ApprovalCard({
         {view.restriction ? <p className="approval-note is-lock"><Icon name="lock" extra="xs" /><span>{zh ? "受限目录：每次操作都需批准，不能记住或为本会话放行。" : "Restricted folder: each action needs approval; grants cannot cover it."}</span></p> : null}
       </div>
       {submitError}
-      <div className="dk-actions approval-actions">
+      {textTools ? <div className="dk-actions approval-actions">
+        <button type="button" className="btn primary" disabled={disabled} onClick={onDeny}>{zh ? "保持关闭（推荐）" : "Keep off (recommended)"}</button>
+        <button type="button" className="btn danger" disabled={disabled || !view.textToolModel || !onAllowForModel} onClick={onAllowForModel}><Icon name="alert" extra="xs" />{zh ? "为此模型长期允许" : "Always allow for this model"}</button>
+      </div> : <div className="dk-actions approval-actions">
         {config ? null : (
           <p className="dk-steer-hint"><Icon name="steering" extra="xs" /><span>{strict
             ? (zh ? `点击或按 ${approveShortcut} 批准，Esc 拒绝。普通 Enter 保留草稿。` : `Click or press ${approveShortcut} to approve, Esc to deny. Enter keeps the draft.`)
@@ -153,7 +165,7 @@ export function ApprovalCard({
           </button>
         )}
         <button type="button" className="btn primary" disabled={disabled} onClick={onAllow}><Icon name="check" extra="xs" />{zh ? "允许一次" : "Allow once"}</button>
-      </div>
+      </div>}
     </div>
   );
 }

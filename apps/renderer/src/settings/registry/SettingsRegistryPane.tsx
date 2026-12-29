@@ -3,8 +3,10 @@ import { useOwnerState } from "../../conversationWorkspace/SessionSurface";
 import { secondaryRead } from "../../conversationWorkspace/projectReads";
 import { readWorkbench, supportsWorkbenchReads } from "../../workbenchRead";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
-import type { SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
+import { CHAT_WORKSPACE_ID, type CommandInput, type StudioClient } from "@omp-studio/client-contract";
+import { invokeTextTools } from "../../composer/textTools";
+import { DefaultChangeChooser, TextToolConfirmBanner, TextToolPermission } from "./SettingsReviewControls";
+import type { TextToolModelAction, SettingsDefaultReview, SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
 import { hostErrorMessage, waitReceipt } from "../../hostError";
 import { useI18n } from "../../i18n";
@@ -34,6 +36,9 @@ interface RegistryState {
   supports(kind: string): boolean;
   save(id: string, value: SettingsRegistryValue, scope: SettingsRegistryScope): Promise<boolean>;
   clear(id: string, scope: SettingsRegistryScope): Promise<boolean>;
+  textToolBlock: string | undefined;
+  textTools(action: TextToolModelAction): Promise<boolean>;
+  review(id: string, change: SettingsDefaultReview, keep: boolean): Promise<boolean>;
   refresh(): Promise<void>;
 }
 const RegistryContext = createContext<RegistryState | null>(null);
@@ -44,6 +49,13 @@ export function SettingsRegistryProvider({ workspaceId, client, context, childre
   const sessionId = context?.sessionId;
   const supports = (kind: string) => preview || !!(client && context?.available && sessionId && context.capabilities?.capabilities.some(row => row.id === kind && row.grade !== "unavailable"));
   const modern = supports("settings.registry.read");
+  const chat = workspaceId === CHAT_WORKSPACE_ID || (!preview && context?.sessionKind === "chat");
+  const zh = resolvedLanguage === "zh";
+  const textToolBlock = chat
+    ? zh ? "纯对话不支持按模型更改文本工具权限。请切换到代理会话。" : "Per-model text tool permissions are unavailable in Chat. Switch to an Agent session."
+    : !supports("operator.invoke")
+      ? zh ? "当前连接不允许更改模型权限。" : "This connection cannot change model permissions."
+      : undefined;
   const locale = !preview && modern && supportsWorkbenchReads(context?.capabilities) ? resolvedLanguage : undefined;
   const source = useMemo(() => client && sessionId && locale
     ? secondaryRead(client, "settings.registry.read", { workspaceId, sessionId, locale }, { sessionId })
@@ -70,7 +82,7 @@ export function SettingsRegistryProvider({ workspaceId, client, context, childre
         if (stamp !== epoch.current) return;
         previewModule.current = module;
         base.current = structuredClone(module.SETTINGS_REGISTRY_PREVIEW_BASE);
-        setItems(module.createSettingsRegistryPreview());
+        setItems(module.createSettingsRegistryPreview(client ?? previewModule));
       }).catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
         .finally(() => { if (stamp === epoch.current) setLoading(false); });
     }
@@ -96,20 +108,35 @@ export function SettingsRegistryProvider({ workspaceId, client, context, childre
     return () => { readEpoch.current++; };
   }, [refresh]);
 
-  const mutate = async (id: string, scope: SettingsRegistryScope, value?: SettingsRegistryValue): Promise<boolean> => {
+  const mutate = async (id: string, scope: SettingsRegistryScope, value?: SettingsRegistryValue, options?: { review?: SettingsDefaultReview; model?: TextToolModelAction }): Promise<boolean> => {
+    const model = options?.model;
     const kind = value === undefined ? "settings.override.clear" : "settings.value.set";
-    if (locked.current || loading || !supports(kind)) return false;
+    if (locked.current || loading || (model ? !!textToolBlock : !supports(kind))) return false;
     const stamp = epoch.current;
     locked.current = true; setBusy(true); setFailure(null); setNotice(false);
     try {
       if (preview) {
         if (!previewModule.current) return false;
-        const changed = previewModule.current.changeSettingsRegistryPreview(items, base.current, id, scope, value);
-        base.current = changed.base; setItems(changed.items);
+        if (id === "tools.textToolCalls") {
+          const row = items.find(item => item.id === id)!;
+          const result = previewModule.current.previewTextToolItem(row, client ?? previewModule, model
+            ? { override: model.action === "reset" ? null : model.action === "on" }
+            : { global: value as boolean | undefined });
+          setItems(items.map(item => item.id === id ? result : item));
+        } else {
+          const changed = previewModule.current.changeSettingsRegistryPreview(items, base.current, id, scope, value);
+          base.current = changed.base; setItems(changed.items);
+        }
+      } else if (model) {
+        const textToolModel = await invokeTextTools(client!, model);
+        if (stamp !== epoch.current) return false;
+        readEpoch.current++;
+        setItems(current => current.map(item => item.id === id ? { ...item, textToolModel } : item));
       } else {
+        const target = { sessionId: sessionId!, id, scope, ...(options?.review && { review: options.review }) };
         const result = value === undefined
-          ? await invoke("settings.override.clear", { sessionId: sessionId!, id, scope })
-          : await invoke("settings.value.set", { sessionId: sessionId!, id, value, scope });
+          ? await invoke("settings.override.clear", target)
+          : await invoke("settings.value.set", { ...target, value });
         if (stamp !== epoch.current) return false;
         readEpoch.current++; // A slower background read cannot overwrite the saved value.
         setItems(current => current.map(item => item.id === id ? result : item));
@@ -124,7 +151,9 @@ export function SettingsRegistryProvider({ workspaceId, client, context, childre
       return false;
     } finally { if (stamp === epoch.current) { locked.current = false; setBusy(false); } }
   };
-  return <RegistryContext.Provider value={{ items, modern, loading, busy, error, notice, supports, save: (id, value, scope) => mutate(id, scope, value), clear: (id, scope) => mutate(id, scope), refresh }}>{children}</RegistryContext.Provider>;
+  return <RegistryContext.Provider value={{ items, modern, loading, busy, error, notice, supports, save: (id, value, scope) => mutate(id, scope, value), clear: (id, scope) => mutate(id, scope),
+    textToolBlock, textTools: model => mutate("tools.textToolCalls", "global", undefined, { model }),
+    review: (id, { current, next }, keep) => mutate(id, "global", keep ? current : undefined, { review: { current, next } }), refresh }}>{children}</RegistryContext.Provider>;
 }
 export function useSettingsRegistry(): RegistryState {
   const state = useContext(RegistryContext);
@@ -142,8 +171,10 @@ export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude 
   if (!state.modern) return <>{fallback}</>;
   const backend = state.items.find(item => item.id === "memory.backend")?.configuredValue;
   const usageEnabled = state.items.find(item => item.id === "display.usage.enabled")?.effectiveValue;
+  const spotlightOff = state.items.find(item => item.id === "spotlight.experiment.enabled")?.effectiveValue === false;
   const rows = state.items.filter(item => {
     if (settingsRegistryGroup(item) !== group || exclude.has(item.id)) return false;
+    if (spotlightOff && (item.id === "spotlight.model" || item.id === "compaction.spotlightTargetTokens")) return false;
     if (item.id === "display.usage.items" && usageEnabled === false) return false;
     if (backend === undefined) return true;
     const domain = item.id.split(".", 1)[0];
@@ -158,7 +189,8 @@ export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude 
     {state.loading ? <RegistryLoading label={t("settings.registry.loading")} /> : null}
     {groups.map(({ group, rows: list }, index) => <div className="rs-group" key={group || "other"} style={{ "--i": Math.min(index, 8) } as CSSProperties}>
       {groups.length > 1 ? <h4 className="rs-group-head"><span>{registryGroupLabel(group, zh)}</span><span className="rs-group-count">{list.length}</span></h4> : null}
-      <div className="rs-list">{list.map(item => <RegistryRow key={item.id} item={item} scope={scope} state={state} />)}</div>
+      <div className="rs-list">{list.map(item => <RegistryRow key={item.id} item={item} scope={scope} state={state}
+        hiddenMethod={spotlightOff ? item.options?.find(option => option.condition === "spotlightEnabled")?.value : undefined} />)}</div>
     </div>)}
     {state.error ? <p className="feature-error" role="alert">{state.error}</p> : null}
     {state.notice && (!preview || marks) ? <p className="rs-saved" role="status"><Icon name="check" />{t(preview ? "settings.registry.demoSaved" : "settings.registry.saved")}</p> : null}
@@ -170,19 +202,34 @@ function RegistryLoading({ label }: { label: string }) {
     {[0, 1, 2].map(index => <span key={index} className="rs-skeleton" aria-hidden="true" style={{ "--i": index } as CSSProperties}><i /><i /><i /></span>)}
   </div>;
 }
-function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope: SettingsRegistryScope; state: RegistryState }) {
+function RegistryRow({ item, scope, state, hiddenMethod }: { item: SettingsRegistryItem; scope: SettingsRegistryScope; state: RegistryState; hiddenMethod?: string | undefined }) {
   const { t, resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const copy = localizeRegistryItem(item, resolvedLanguage);
   const layered = item.id === "bash.patterns" || item.id === "toolInterceptor.rules" || item.id === "bashInterceptor.patterns";
   const value = item.editableLayers?.[scope] ?? (layered ? scope === "global" ? [] : null : item.configuredValue);
-  const format = (next: SettingsRegistryValue) => next === null ? "" : typeof next === "object" ? JSON.stringify(next, null, 2) : String(next);
+  const format = (next: SettingsRegistryValue) => {
+    const visible = hiddenMethod && Array.isArray(next) ? next.filter(method => method !== hiddenMethod) : next;
+    return visible === null ? "" : typeof visible === "object" ? JSON.stringify(visible, null, 2) : String(visible);
+  };
   const serialized = format(value);
   const [draft, setDraft] = useState(item.secret ? "" : serialized), [jsonError, setJsonError] = useState(false);
-  useLayoutEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
-  const readOnly = item.scopePolicy === "read_only";
-  const wrongScope = item.scopePolicy === "global_only" && scope === "session";
+  const [pendingGlobalConfirm, setPendingGlobalConfirm] = useState(false);
+  useLayoutEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); setPendingGlobalConfirm(false); }, [item.secret, serialized, scope]);
+  const textTools = item.id === "tools.textToolCalls";
+  const readOnly = item.scopePolicy === "read_only" || (textTools && item.source === "project");
+  const wrongScope = (textTools || item.scopePolicy === "global_only") && scope === "session";
   const disabled = readOnly || wrongScope || state.busy || state.loading || !state.supports("settings.value.set");
-  const save = async (next: SettingsRegistryValue) => { if (await state.save(item.id, next, scope) && item.secret) setDraft(""); };
+  const commitSave = async (next: SettingsRegistryValue) => {
+    if (await state.save(item.id, next, scope) && item.secret) setDraft("");
+  };
+  const save = async (next: SettingsRegistryValue) => {
+    if (textTools && next === true) {
+      setPendingGlobalConfirm(true);
+      return;
+    }
+    setPendingGlobalConfirm(false);
+    await commitSave(next);
+  };
   const structured = ["array", "record", "json"].includes(item.type);
   const apply = () => {
     let next: SettingsRegistryValue = draft;
@@ -190,6 +237,12 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
       if (item.type === "number") next = draft === "" ? null : Number(draft);
       else if (structured) next = JSON.parse(draft) as SettingsRegistryValue;
     } catch { setJsonError(true); return; }
+    // Match the native ordered editor: a hidden method keeps its authored position.
+    if (hiddenMethod && Array.isArray(next)) {
+      const index = Array.isArray(value) ? value.indexOf(hiddenMethod) : -1;
+      next = next.filter(method => method !== hiddenMethod);
+      if (index >= 0) next.splice(index, 0, hiddenMethod);
+    }
     setJsonError(false); void save(next);
   };
   const revert = () => { setDraft(item.secret ? "" : serialized); setJsonError(false); };
@@ -204,7 +257,7 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
   const notes = showEffective || readOnly || wrongScope || item.warning || item.restartRequired || item.secret ? <>
     {item.secret ? <RowNote tone={item.configured ? "accent" : "neutral"} icon={item.configured ? "lock" : "unlock"}>{t(item.configured ? "settings.registry.configured" : "settings.registry.notConfigured")}</RowNote> : null}
     {showEffective ? <RowNote tone="info" icon="zap">{t("settings.registry.effective")}: <code>{effective.length > 80 ? `${effective.slice(0, 80)}…` : effective || "—"}</code></RowNote> : null}
-    {readOnly ? <RowNote icon="lock">{t("settings.registry.readOnly")}</RowNote> : null}
+    {readOnly ? <RowNote icon="lock">{textTools ? zh ? "项目不能授权，请先移除项目中的同名设置。" : "Projects cannot grant access. Remove the project setting first." : t("settings.registry.readOnly")}</RowNote> : null}
     {wrongScope ? <RowNote tone="warn" icon="info">{t("settings.registry.globalOnly")}</RowNote> : null}
     {item.restartRequired ? <RowNote tone="warn" icon="refresh">{t("settings.registry.restart")}</RowNote> : null}
     {item.warning ? <RowNote tone="warn" icon="alert" role="note">{t("settings.registry.warning")} {item.warning}</RowNote> : null}
@@ -215,9 +268,40 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
     {scope === "global" && globalOverride ? <button type="button" className="rs-meta-action" disabled={!canClear} onClick={() => void state.clear(item.id, "global")}><Icon name="undo" />{t("settings.registry.clearGlobal")}</button> : null}
   </>;
   const jsonMessage = jsonError ? t("settings.registry.jsonError") : undefined;
+  const extraParts: ReactNode[] = [];
+  if (textTools && pendingGlobalConfirm && !disabled) {
+    extraParts.push(
+      <TextToolConfirmBanner
+        key="global-confirm"
+        action="on"
+        disabled={disabled}
+        onCancel={() => setPendingGlobalConfirm(false)}
+        onConfirm={() => { setPendingGlobalConfirm(false); void commitSave(true); }}
+      />,
+    );
+  }
+  if (textTools) {
+    extraParts.push(
+      <TextToolPermission key="text-tools" item={item} disabled={readOnly || wrongScope || state.busy || state.loading}
+        blockedReason={state.textToolBlock} change={action => void state.textTools(action)} />,
+    );
+  }
+  if (item.defaultChange && scope === "global") {
+    extraParts.push(
+      <DefaultChangeChooser key="default-change" item={item} disabled={disabled} canClear={canClear}
+        choose={keep => void state.review(item.id, item.defaultChange!, keep)} />,
+    );
+  }
+  if (structured && !layered) {
+    extraParts.push(
+      <FoldEditor key="fold-editor" fold={fold} label={copy.label} value={draft} zh={zh} kind="json" disabled={disabled} dirty={dirty} canApply={dirty}
+        hint={hiddenMethod ? (zh ? "Spotlight 已关闭，编辑顺序时会保留其原有位置。" : "Spotlight is off. Editing the order preserves its position.") : undefined}
+        onChange={next => { setDraft(next); setJsonError(false); }} onApply={apply} onRevert={revert} applyLabel={t("settings.registry.apply")} error={jsonMessage} />,
+    );
+  }
+  const extra = extraParts.length > 0 ? <>{extraParts}</> : undefined;
   return <div data-setting-id={item.id}><SettingRow className="rs-row" label={copy.label} desc={copy.description} source={settingSourceBadge(item.source)} wide={layered} meta={meta} notes={notes}
-    extra={structured && !layered ? <FoldEditor fold={fold} label={copy.label} value={draft} zh={zh} kind="json" disabled={disabled} dirty={dirty} canApply={dirty}
-      onChange={next => { setDraft(next); setJsonError(false); }} onApply={apply} onRevert={revert} applyLabel={t("settings.registry.apply")} error={jsonMessage} /> : undefined}>
+    extra={extra}>
     <div className="feature-control runtime-setting-control">
       {item.secret ? <InlineApplyInput secret label={copy.label} value={draft} onChange={setDraft} dirty={dirty} canApply={!!draft} disabled={disabled}
         onApply={apply} onRevert={revert} applyLabel={t("settings.registry.apply")} placeholder={item.configured ? "••••••••" : undefined} />

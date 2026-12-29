@@ -113,13 +113,9 @@ export type PreviewTelemetry = {
   permission: string;
   fastMode: boolean;
   serviceTier: string;
-  compact: string;
   inputTokens: string;
   outputTokens: string;
   cacheTokens: string;
-  ctxUsed: string;
-  ctxTotal: string;
-  ctxPct: number;
   turnTime: string;
   sessionTime: string;
   cost: string;
@@ -132,14 +128,10 @@ export type PreviewTelemetry = {
   cacheSaved: string;
   tps: string;
   cacheHitRate: string;
-  usedExact: string;
-  totalExact: string;
   inPct: number;
   outPct: number;
   cachePct: number;
 };
-
-export type PreviewCtxPart = { name: string; v: string; pct: number; color: string };
 
 export type PreviewDiffLine = readonly ["+" | "-" | " " | "collapse", string, string, string];
 
@@ -419,13 +411,9 @@ export function getPreviewTelemetry(zh = isZh()): PreviewTelemetry {
     permission: "default",
     fastMode: false,
     serviceTier: "default",
-    compact: "auto",
     inputTokens: "3.5M",
     outputTokens: "73k",
     cacheTokens: "36.6M",
-    ctxUsed: "225k",
-    ctxTotal: "1.0M",
-    ctxPct: 22,
     turnTime: "1m 42s",
     sessionTime: "1h 18m",
     cost: zh ? "¥ 4.62" : "$ 4.62",
@@ -438,22 +426,10 @@ export function getPreviewTelemetry(zh = isZh()): PreviewTelemetry {
     cacheSaved: "78%",
     tps: "6.8",
     cacheHitRate: "78%",
-    usedExact: "220,400",
-    totalExact: "1,000,000",
     inPct: 72,
     outPct: 12,
     cachePct: 16,
   };
-}
-
-export function getPreviewCtxParts(zh = isZh()): PreviewCtxPart[] {
-  return [
-    { name: zh ? "系统提示词" : "System prompt", v: "13k", pct: 5.9, color: "#8a919c" },
-    { name: zh ? "系统上下文" : "System context", v: "42k", pct: 19.1, color: "#64748b" },
-    { name: zh ? "工具定义" : "Tool definitions", v: "18k", pct: 8.2, color: "#64748b" },
-    { name: "Skills", v: "24k", pct: 10.9, color: "#6e56cf" },
-    { name: zh ? "对话消息" : "Messages", v: "123.4k", pct: 56.0, color: "#3b9bd4" },
-  ];
 }
 
 export function getPreviewChanges(zh = isZh()) {

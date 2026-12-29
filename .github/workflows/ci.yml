@@ -57,7 +57,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: inputs.scope == 'full'
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.5.0"
       - uses: actions/setup-python@v5
         if: inputs.scope == 'full'
         with:
@@ -89,7 +89,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      BUN_VERSION: "1.4.4"
+      BUN_VERSION: "1.5.0"
       OMP_TARGET_PLATFORM: linux
       OMP_TARGET_ARCH: x64
     steps:
@@ -101,7 +101,7 @@ jobs:
           node-version: 24
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.5.0"
       - uses: ./.github/actions/cache-release-downloads
         with:
           desktop: "true"
@@ -266,7 +266,7 @@ jobs:
           cache: npm
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.5.0"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: omp-patch/vendor/oh-my-pi -> target

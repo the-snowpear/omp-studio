@@ -69,6 +69,31 @@
 .composer-mode-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-mode-key { flex: none; color: var(--text-3); }
 
+.running-send-choices {
+  display: inline-flex;
+  flex: none;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--surface);
+  border-radius: var(--r-6);
+}
+.running-send-choices > button {
+  min-height: var(--tap-min);
+  padding: 0 var(--sp-8);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-4);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.running-send-choices > button:hover:not(:disabled) { background: var(--surface-hover); }
+.running-send-choices > button[aria-pressed="true"]:not(:disabled) { background: var(--accent); color: var(--text-on-accent); }
+.running-send-choices > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.running-send-choices > button:disabled { color: var(--text-faint); cursor: default; }
+.running-send .composer-mode-text { color: var(--text-2); }
+
 .composer.btw-mode { border-color: var(--accent-border); }
 .composer.btw-mode .send-btn:not(:disabled) { box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer:has(.composer-mode-hint[data-mode="skip"][data-ready]) { border-color: color-mix(in srgb, var(--amber) 45%, var(--border-strong)); }

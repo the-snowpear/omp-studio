@@ -1015,7 +1015,13 @@ export class StudioModeControlService {
 				: {
 						vibe: {
 							enabled: vibe.enabled,
-							workerAgentIds: [],
+							workerAgentIds:
+								vibe.enabled && this.session.studioToolSession
+									? VibeSessionRegistry.global()
+											.screens(this.session.studioToolSession)
+											.filter(worker => worker.state !== "dead")
+											.map(worker => worker.id)
+									: [],
 						},
 					}),
 		};

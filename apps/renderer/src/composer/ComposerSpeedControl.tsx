@@ -14,7 +14,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_SPEED } from "../preview/sessionOptionsPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import "./composerSpeed.css";
-import { speedLabels } from "./commandStatus";
+import { speedChoices, speedLabels } from "./commandStatus";
 
 export function ComposerSpeedControl({
   client,
@@ -141,6 +141,7 @@ export function ComposerSpeedControl({
       }
     }
   }
+  const choices = speedChoices(speed);
   const panel = (
     <div className="composer-speed">
       <label className="composer-speed-row">
@@ -149,7 +150,7 @@ export function ComposerSpeedControl({
           className="select"
           aria-label={zh ? "服务档位" : "Service speed"}
           value={speed?.selected ?? "normal"}
-          disabled={busy || !speed || (!preview && !available)}
+          disabled={busy || choices.disabled || (!preview && !available)}
           onChange={(event) => {
             const value = event.target.value as StudioSpeed;
             if (
@@ -160,7 +161,7 @@ export function ComposerSpeedControl({
             else void apply(value);
           }}
         >
-          {(speed?.supported ?? ["normal"]).map((value) => (
+          {choices.options.map((value) => (
             <option key={value} value={value}>
               {speedLabels[value]}
             </option>
@@ -168,8 +169,10 @@ export function ComposerSpeedControl({
         </AppSelect>
       </label>
       <p className="am-desc">
-        {zh
-          ? "仅列出当前模型支持的档位；高优先级请求可能增加用量费用。"
+        {speed?.model === null ? t("composer.noModelSelected")
+          : choices.managed ? t("composer.fastManaged")
+          : speed?.fastStatus === "unsupported" ? t("composer.fastUnsupported")
+          : zh ? "仅列出当前模型支持的档位；高优先级请求可能增加用量费用。"
           : "Only supported tiers are shown. Higher-priority requests may cost more."}
       </p>
       {speed?.preferred === "ultrafast" && speed.selected === "fast" && (

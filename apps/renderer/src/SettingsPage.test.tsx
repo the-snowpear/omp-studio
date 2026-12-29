@@ -2,7 +2,7 @@ import { selectOption } from "./test/selectOption";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
 import { I18nProvider } from "./i18n";
-import { PreviewModeProvider } from "./preview/PreviewContext";
+import { PreviewModeProvider, WorkbenchLanguage } from "./preview/PreviewContext";
 import { BackgroundProvider } from "./background/BackgroundProvider";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { __resetAppSettingsForTests, getAppSettings, updateAppSettings } from "./settings/appSettings";
@@ -40,6 +40,21 @@ function renderSettings(options: { preview?: boolean; language?: "zh" | "en"; ap
 function openTab(name: string) { fireEvent.click(screen.getByRole("tab", { name })); }
 
 describe("settings navigation and real preferences", () => {
+  it.each([false, true])("changes the mounted workbench language without persisting a demo preference (preview=%s)", async preview => {
+    updateAppSettings({ language: "zh" });
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+    const stored = localStorage.getItem("omp.appSettings");
+    render(<PreviewModeProvider switchEnabled><WorkbenchLanguage><BackgroundProvider preview={preview} theme="light">
+      <SettingsPage onSetApprovalMode={vi.fn()} />
+    </BackgroundProvider></WorkbenchLanguage></PreviewModeProvider>);
+    selectOption(await screen.findByRole("combobox", { name: "界面语言" }), "English");
+    const english = await screen.findByRole("combobox", { name: "Interface Language" });
+    expect(getAppSettings().language).toBe(preview ? "zh" : "en");
+    if (preview) expect(localStorage.getItem("omp.appSettings")).toBe(stored);
+    selectOption(english, /Simplified Chinese/);
+    expect(await screen.findByRole("combobox", { name: "界面语言" })).toBeTruthy();
+  });
+
   it("groups controls by purpose across all settings tabs", () => {
     renderSettings();
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual([
@@ -306,7 +321,7 @@ describe("Runtime settings and preview isolation", () => {
     try {
       renderSettings({ preview: true });
       openTab("对话与输入");
-      selectOption(screen.getByRole("combobox", { name: "引擎" }), "关闭");
+      selectOption(await screen.findByRole("combobox", { name: "引擎" }), "关闭");
       await waitFor(() => expect(screen.queryByText("预测设置已保存。")).toBeNull());
       expect(screen.queryByText(/演示设置已更新/)).toBeNull();
     } finally { window.history.replaceState(null, "", "/"); }

@@ -186,6 +186,12 @@ export function hubComposerAgents(
   }));
 }
 
+export function matchesHubAgent(agent: HubAgent, query: string) {
+  const needle = query.trim().toLowerCase();
+  return !needle || [agent.name, agent.id, agent.task, agent.assignment, agent.summary, agent.stage, agent.kind, agent.modelRole, agent.resolvedModel]
+    .some(value => value?.toLowerCase().includes(needle));
+}
+
 export function activityPill(
   agent: HubAgent,
   zh = false,
@@ -206,6 +212,7 @@ export function activityPill(
           : copy("已中止", "Aborted"),
     };
   }
+  if (agent.queued) return { cls: "waiting", label: copy("排队中", "Queued") };
   if (agent.status === "running") {
     if (agent.activity === "tool") {
       return {
@@ -260,7 +267,14 @@ export function toHubAgent(agent: StudioAgentSnapshot, children: string[]): HubA
     ...(agent.parentAgentId ? { parentId: agent.parentAgentId } : {}),
     status: hubStatus(agent.status),
     rawStatus: agent.status,
-    task: agent.assignment ?? agent.summary ?? "—",
+    task: agent.taskSummary || agent.assignment || agent.summary || "—",
+    ...(agent.assignment ? { assignment: agent.assignment } : {}),
+    ...(agent.summary ? { summary: agent.summary } : {}),
+    ...(agent.queued ? { queued: true } : {}),
+    ...(agent.canSwitchModel ? { canSwitchModel: true } : {}),
+    ...(agent.source ? { source: agent.source } : {}),
+    ...(agent.capabilities ? { capabilities: agent.capabilities } : {}),
+    ...(agent.todoPlan ? { todoPlan: agent.todoPlan } : {}),
     ...(agent.memoryDisabled === undefined ? {} : { memoryDisabled: agent.memoryDisabled }),
     ...(agent.effectiveMaxEffort === undefined ? {} : { effectiveMaxEffort: agent.effectiveMaxEffort }),
     ...(agent.peerMessagingEnabled === undefined ? {} : { peerMessagingEnabled: agent.peerMessagingEnabled }),
@@ -327,6 +341,7 @@ export function toHubJob(job: StudioJobSnapshot): HubJob {
     caption: job.caption,
     durationMs,
     ownerId: job.ownerAgentId,
+    ...(job.source ? { source: job.source } : {}),
     ...(job.agentId ? { agentId: job.agentId } : {}),
     generation: job.generation,
     ...(job.status === "completed" && job.summary
@@ -352,7 +367,11 @@ export function fromPreviewAgent(agent: PreviewAgent): HubAgent {
     status: agent.status,
     rawStatus: agent.status,
     activity: agent.activity,
+    ...(agent.vibeWorker ? { vibeWorker: true } : {}),
     task: agent.task,
+    ...(agent.queued ? { queued: true } : {}),
+    ...(agent.todoPlan ? { todoPlan: agent.todoPlan } : {}),
+    canSwitchModel: agent.kind === "sub" && agent.status === "running",
     currentTool: agent.currentTool ?? null,
     lastIntent: agent.lastIntent ?? null,
     retryState: agent.retryState ?? null,
@@ -397,6 +416,7 @@ export function fromPreviewJob(job: PreviewJob): HubJob {
     label: job.label,
     durationMs: job.durationMs,
     ownerId: job.ownerId,
+    ...(job.source ? { source: job.source } : {}),
     ...(job.agentId ? { agentId: job.agentId } : {}),
     generation: 1,
     ...(job.resultText ? { resultText: job.resultText } : {}),

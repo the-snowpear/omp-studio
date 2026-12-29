@@ -90,6 +90,31 @@ async function fixture(keyless = false) {
 	};
 }
 
+test("a model view can use cached rows before slower provider revalidation settles", async () => {
+	const f = await fixture(true);
+	const refresh = f.registry.refreshIfStale.bind(f.registry);
+	const gate = Promise.withResolvers<boolean>();
+	let started = false;
+	f.registry.refreshIfStale = localOnly => {
+		if (localOnly) return refresh(true);
+		started = true;
+		return gate.promise;
+	};
+	try {
+		const page = (await f.service.available({
+			kind: "models.available.read",
+			sessionId: f.session.sessionId,
+			providers: [provider],
+			revalidate: true,
+		})) as ModelAvailablePage;
+		expect(started).toBe(true);
+		expect(page.models.map(row => row.id)).toContain(nativeRows[0]!.id);
+	} finally {
+		gate.resolve(false);
+		await f.close();
+	}
+});
+
 test("model roster reports the selected engine source and the native thinking dialect flag", async () => {
 	const fx = await fixture(true);
 	try {
@@ -607,7 +632,7 @@ test("native Judge kinds, complete rates and thinking survive projection without
 	const unpriced = getBundledModel("cursor", "composer-1")!;
 	expect(projectAvailableRuntimeModel(unpriced).pricingStatus).toBe("unknown");
 	expect(projectAvailableRuntimeModel(unpriced).intelligenceScore).toBeUndefined();
-	const scored = getBundledModel("google", "gemini-3.5-flash-lite")!;
+	const scored = getBundledModel("google", "gemini-4-carbon")!;
 	expect(typeof scored.int).toBe("number");
 	expect(projectAvailableRuntimeModel(scored).intelligenceScore).toBe(scored.int ?? undefined);
 	expect(projectAvailableRuntimeModel({ ...unpriced, pricingStatus: "free" }).pricingStatus).toBe("free");

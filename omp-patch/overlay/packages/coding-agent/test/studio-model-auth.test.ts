@@ -114,6 +114,7 @@ describe("Studio native model authentication", () => {
 				paused: false,
 				available: true,
 				authenticated: true,
+				credentialSource: "oauth",
 			});
 			expect((await service.login("owner", provider)).cancelled).toBe(true);
 			expect(titles).toHaveLength(1);

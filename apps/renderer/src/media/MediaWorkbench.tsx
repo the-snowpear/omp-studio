@@ -259,6 +259,8 @@ export function MediaWorkbench({
   };
   const matching = models.filter((row) => row.kind === type);
   const choice = matching.find((row) => row.selector === model);
+  const referenceLimit = choice?.maxInputImages ?? 8;
+  const excessReferences = type === "image" && picked.length > referenceLimit;
   const parameters = useMemo(
     () =>
       new Set(
@@ -712,7 +714,7 @@ export function MediaWorkbench({
                             type="checkbox"
                             className="sr-only"
                             checked={on}
-                            disabled={!on && picked.length >= 8}
+                            disabled={!on && picked.length >= referenceLimit}
                             onChange={(event) =>
                               setPicked((rows) =>
                                 event.target.checked
@@ -755,7 +757,7 @@ export function MediaWorkbench({
                     ) : null}
                   </div>
                   <p className="mw-hint">
-                    {t("最多选择 8 个参考素材。", "Pick up to 8 references.")}
+                    {t(`最多选择 ${referenceLimit} 个参考素材。`, `Pick up to ${referenceLimit} references.`)}
                   </p>
                 </div>
               </div>
@@ -1239,6 +1241,11 @@ export function MediaWorkbench({
               </button>
             ) : null}
             <span className="mw-actions-gap" />
+            {excessReferences ? (
+              <span className="mw-hint mw-disabled-reason" role="status">
+                {t(`此模型最多支持 ${referenceLimit} 张参考图片，请减少选择。`, `This model supports up to ${referenceLimit} reference images. Remove some to continue.`)}
+              </span>
+            ) : null}
             {enabled && !matching.length ? (
               <span className="mw-hint mw-disabled-reason">
                 {t("当前没有这类模型可用", "No model of this kind is available")}
@@ -1247,7 +1254,7 @@ export function MediaWorkbench({
             <button
               type="button"
               className="btn primary mw-go"
-              disabled={busy || !enabled || !matching.length}
+              disabled={busy || !enabled || !matching.length || excessReferences}
               aria-expanded={!!review}
               onClick={prepare}
             >
@@ -1307,7 +1314,7 @@ export function MediaWorkbench({
                   type="button"
                   ref={confirm}
                   className="btn primary mw-go"
-                  disabled={busy || !enabled}
+                  disabled={busy || !enabled || excessReferences}
                   onClick={submit}
                 >
                   <Icon name="sparkles" extra="sm" />

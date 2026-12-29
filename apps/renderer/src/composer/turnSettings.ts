@@ -29,8 +29,10 @@ export function useTurnSettings(target: string | null, sessionId: string | undef
     if (manual.model || manual.thinking) save(owner, manual);
   }, [owner, manual]);
   const [intent, setIntent] = useTargetMemory<Mode>(NEXT_MODE_KEY, () => undefined);
-  const plan = useRef<DraftSessionPreset | undefined>(undefined);
-  const receivePlan = useCallback((value: DraftSessionPreset | undefined) => { plan.current = value; }, []);
+  // Only a known legacy Runtime needs a catalog fallback. New or reconnecting
+  // sessions resolve the effective role (including its effort) at turn time.
+  const planFallback = useRef<DraftSessionPreset | undefined>(undefined);
+  const receivePlan = useCallback((value: DraftSessionPreset | undefined) => { planFallback.current = value; }, []);
   function change(preset: DraftSessionPreset) {
     const { approvalMode: _, worktree: _worktree, ...model } = preset;
     save(owner, model);
@@ -45,9 +47,9 @@ export function useTurnSettings(target: string | null, sessionId: string | undef
     }
   }
   function freeze(mode = intent): TurnPreferences {
-    const automatic = (mode ?? active) === "plan" ? plan.current : undefined;
+    const automatic = !manual.model && (mode ?? active) === "plan" ? planFallback.current : undefined;
     const model = manual.model ?? automatic?.model;
-    const thinking = manual.thinking ?? (manual.model ? undefined : automatic?.thinking);
+    const thinking = manual.thinking ?? automatic?.thinking;
     return { ...(mode && { mode }), ...(model && { model: model.selector }),
       ...(thinking && { thinking }), manual: Boolean(manual.model) };
   }

@@ -41,7 +41,8 @@ import type { NamedSecretMeta, RichTextAtom, RichTextPart, SecretAtom, SessionKi
 import { emptySnapshot, newChipId } from "./types";
 import { composerDocToRichText, defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile, isAudioFile } from "./ingest";
-import { LargePasteMenu, type PasteChoice } from "./LargePasteMenu";
+import { LargePasteMenu } from "./LargePasteMenu";
+import { largePastePlan, remotePasteTarget, resolveLargePaste, type LargePastePlan, type PasteChoice, type PastePrompt } from "./largePaste";
 import { PasteChipPreview } from "./PasteChipPreview";
 import { previewNamedSecrets } from "../preview/secretsPreview";
 import { richPasteFromHtml, richPasteHasText, readRichClipboard, writeRichClipboard, type RichPaste } from "./richPaste";
@@ -49,10 +50,10 @@ import { secretsCommandClient, useSecretsChannel, type SecretsChannel } from "./
 import type { ContextInsert, InsertOutcome } from "../files/fileActions";
 import { editedSelectionText } from "../files/selectionContext";
 import { captureInsertion, protectSelection } from "./fileContext";
-import { pasteNeedsSecrets, protectPasteText, richPasteContent } from "./secretPaste";
+import { PASTE_DETECTION_LIMIT, pasteNeedsSecrets, protectLargePaste, richPasteContent, protectPasteText } from "./secretPaste";
 import { SecretNamePopover } from "./SecretNamePopover";
 import { waitReceipt } from "../hostError";
-import { localizedAtomChipLabel, richTextHasSecret } from "./richText";
+import { localizedAtomChipLabel } from "./richText";
 import { richTextToComposerDoc, secretChip } from "./richTextAdapter";
 import {
   chipRemoveTarget,
@@ -153,6 +154,10 @@ type Props = {
     options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
   ) => Promise<{ uri: string; path: string }>;
   importAudio?: Props["importAttachment"];
+  /** A cold draft can prepare a session for text only. Null explicitly disables saving. */
+  importPaste?: Props["importAttachment"] | null;
+  /** True only for a cold draft binding its newly created worktree. */
+  worktreeReady?: boolean;
   nativeMentionsAvailable?: boolean;
   mentionCatalogAvailable?: boolean;
   dialogFiles?: boolean;
@@ -207,6 +212,11 @@ type PasteSnapshot = {
   readonly files: readonly File[];
   readonly plainOnly: boolean;
 };
+
+function pasteAborted(cause: unknown): boolean {
+  // A DOMException from another surface need not be an instanceof Error here.
+  return typeof cause === "object" && cause !== null && "name" in cause && cause.name === "AbortError";
+}
 
 function snapshotOf(editor: HTMLElement, images: Map<string, PromptImage>): ComposerSnapshot {
   const snapshot = snapshotFromDoc(readDoc(editor, images));
@@ -303,6 +313,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     secrets,
     prepareSecrets,
     importAttachment,
+    importPaste = importAttachment,
+    worktreeReady,
     importAudio,
     nativeMentionsAvailable,
     mentionCatalogAvailable,
@@ -393,33 +405,44 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const sessionWorkspaceId = dropTarget?.fileScope?.workspaceId ?? workspaceId;
   const attachmentEpoch = useRef(0);
   const pendingAttachments = useRef<Promise<boolean> | null>(null);
-  const activeLoadsRef = useRef(new Map<HTMLElement, AbortController>());
+  const activeLoadsRef = useRef(new Map<HTMLElement, { controller: AbortController; spacer?: Text }>());
   const demoPasteCounterRef = useRef(0);
-  const [largePaste, setLargePaste] = useState<{
-    lines: number;
-    canFile: boolean;
-    secretProtected: boolean;
-    resolve: (choice: PasteChoice) => void;
-  }>();
+  const remotePaste = previewMode ? undefined : remotePasteTarget(executionTarget, globalThis.OMP_STUDIO_WEB_ENTRY ? globalThis.location : undefined);
+  const [largePaste, setLargePaste] = useState<PastePrompt & { resolve: (choice: PasteChoice) => void }>();
   const [pastePreview, setPastePreview] = useState<{
     chipId: string;
     label: string;
     atom: Extract<RichTextAtom, { type: "paste" }>;
   }>();
   const largePasteRef = useRef(largePaste);
-  largePasteRef.current = largePaste;
   const abortActiveLoads = useCallback(() => {
-    for (const [element, controller] of activeLoadsRef.current) {
+    for (const [element, { controller, spacer }] of activeLoadsRef.current) {
       controller.abort();
+      if (spacer?.data === " ") spacer.remove();
       element.remove();
     }
     activeLoadsRef.current.clear();
   }, []);
-  useEffect(() => () => {
+  const releaseAttachments = useCallback(() => {
+    attachmentEpoch.current++;
+    pendingAttachments.current = null;
     largePasteRef.current?.resolve("cancel");
     abortActiveLoads();
   }, [abortActiveLoads]);
-  useEffect(() => () => { attachmentEpoch.current++; }, []);
+  useLayoutEffect(() => releaseAttachments, [releaseAttachments]);
+  const pasteScope = JSON.stringify([sessionTargetId, dropTarget?.fileScope?.targetId, executionTarget.syncRevision, remotePaste, dropTarget?.documentId, sessionKind, previewMode]);
+  const previousScope = useRef({ pasteScope, sessionWorkspaceId, secretChannel, sessionId: dropTarget?.sessionId });
+  useLayoutEffect(() => {
+    const previous = previousScope.current;
+    previousScope.current = { pasteScope, sessionWorkspaceId, secretChannel, sessionId: dropTarget?.sessionId };
+    // Only a cold draft adopting its own finished worktree can change workspace.
+    // Neither a bound session nor an unanswered consent dialog can move with it.
+    const adopting = worktreeReady && !previous.sessionId && !previous.secretChannel && !largePasteRef.current && dropTarget?.sessionId;
+    const channelChanged = previous.secretChannel?.client !== secretChannel?.client || previous.secretChannel?.sessionId !== secretChannel?.sessionId;
+    if (previous.pasteScope !== pasteScope || (previous.sessionWorkspaceId !== sessionWorkspaceId && !adopting)
+      || (previous.secretChannel || largePasteRef.current) && channelChanged
+      || (previous.sessionId || largePasteRef.current) && previous.sessionId !== dropTarget?.sessionId) releaseAttachments();
+  }, [pasteScope, sessionWorkspaceId, worktreeReady, secretChannel, dropTarget?.sessionId, releaseAttachments]);
   const composingRef = useRef(false);
   const dictationEditorRef = useRef<DictationEditor | null>(null);
   const dictationKeyboardRef = useRef<DictationKeyboard | null>(null);
@@ -800,18 +823,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   ): { element: HTMLSpanElement; controller: AbortController } => {
     const element = createLoadingChipElement(kind, label, document, zh);
     const controller = new AbortController();
-    activeLoadsRef.current.set(element, controller);
+    const spacer = document.createTextNode(" ");
+    activeLoadsRef.current.set(element, { controller, spacer });
     dictationEditorRef.current?.beforeEdit();
-    insertNodesAtCaret(editor, [element, document.createTextNode(" ")]);
+    insertNodesAtCaret(editor, [element, spacer]);
     return { element, controller };
   };
 
   const finishLoadingChip = (element: HTMLSpanElement, replacement?: Node[]): void => {
+    const spacer = activeLoadsRef.current.get(element)?.spacer;
     activeLoadsRef.current.delete(element);
     if (!element.isConnected) return;
     if (!replacement) {
-      const spacer = element.nextSibling;
-      if (spacer?.nodeType === Node.TEXT_NODE && spacer.textContent === " ") spacer.remove();
+      if (spacer?.data === " ") spacer.remove();
       element.remove();
       return;
     }
@@ -1048,13 +1072,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   }, [scheduleTruncation]);
 
   const resetTransientInput = () => {
-    attachmentEpoch.current++;
+    releaseAttachments();
     secretScopeRef.current.version++;
-    abortActiveLoads();
-    pendingAttachments.current = null;
-    largePasteRef.current?.resolve("cancel");
-    largePasteRef.current = undefined;
-    setLargePaste(undefined);
     setSecretNaming(undefined);
     setSecretPasteFailed(false);
     setGithubPreview(undefined);
@@ -1589,19 +1608,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     });
   };
 
-  const shouldOfferLargePaste = (plain: string, plainOnly: boolean): boolean => {
-    if (plainOnly || !plain) return false;
-    const threshold = inputPreferences["paste.largeMenuThreshold"];
-    if (!Number.isFinite(threshold) || threshold <= 0) return false;
-    if (plain.includes(SESSION_REFERENCE_START) || hasSerializedReference(plain)) return false;
-    if (lookupSessions) {
-      const trimmed = plain.trim();
-      const uriSessionId = !/\s/u.test(trimmed) ? parseSessionUri(trimmed) : undefined;
-      if (lookupSessions.copiedIdentity(uriSessionId ?? trimmed) || uriSessionId || isSessionIdCandidate(trimmed)) return false;
-    }
-    const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-    return normalized.split("\n").length >= threshold;
-  };
+  const askPaste = (prompt: PastePrompt) => new Promise<PasteChoice>(resolve => {
+    const pending = {
+      ...prompt,
+      resolve: (choice: PasteChoice) => {
+        if (largePasteRef.current !== pending) return;
+        largePasteRef.current = undefined;
+        setLargePaste(undefined);
+        resolve(choice);
+      },
+    };
+    largePasteRef.current = pending;
+    setLargePaste(pending);
+  });
 
   const insertRichTextDoc = (
     editor: HTMLDivElement,
@@ -1649,15 +1668,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     let channel = secretScopeRef.current.channel;
     let content: readonly RichTextPart[] = [text];
     if (!previewMode && secrets !== false) {
-      if (!channel && await pasteNeedsSecrets(text, null)) {
+      try {
+        // Warm local edits are already checked by the Runtime. Only load the
+        // browser scanner when we cannot send the edit there unconditionally.
+        const preflight = !channel || !!remotePaste || text.length > PASTE_DETECTION_LIMIT;
+        const localHit = preflight && await pasteNeedsSecrets(text, null);
         if (!current()) return false;
-        channel = secretScopeRef.current.channel ?? await prepareSecrets?.();
-        if (!channel) return false;
-      }
-      if (channel && current()) {
-        const { client, sessionId } = channel;
-        content = await protectPasteText(content, value => client.query("secrets.detectPaste", { sessionId, text: value }));
-      }
+        if (!channel && localHit) channel = secretScopeRef.current.channel ?? await prepareSecrets?.();
+        if (!current()) return false;
+        if (localHit || !remotePaste) {
+          const checked = await protectLargePaste(text, localHit, channel);
+          if (checked) content = checked.safe;
+        }
+      } catch { return false; }
     }
     const editor = editorRef.current;
     const owner = secretScopeRef.current.channel;
@@ -1675,37 +1698,45 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return true;
   });
 
+  // The dialog or upload can outlive a language switch on the same draft.
+  const pasteActions = { insertPasteChip, insertRichTextDoc, landChipIntoLoading, zh, onError };
+  const latestPasteActions = useRef(pasteActions);
+  latestPasteActions.current = pasteActions;
+
   const applyLargePaste = async (
     editor: HTMLDivElement,
-    normalized: string,
-    safe: readonly RichTextPart[] | undefined,
-    sessionId: string | undefined,
-    restorePasteCaret: () => void,
+    plan: LargePastePlan,
+    restorePasteCaret: () => Range | undefined,
     current: () => boolean,
   ): Promise<boolean> => {
-    const lines = normalized.split("\n").length;
-    const hasSecret = safe ? richTextHasSecret(safe) : false;
-    const canFile = !pureChat && !hasSecret && (previewMode || Boolean(importAttachment));
-    const choice = await new Promise<PasteChoice>(resolve => {
-      setLargePaste({
-        lines,
-        canFile,
-        secretProtected: hasSecret,
-        resolve: picked => {
-          setLargePaste(undefined);
-          resolve(picked);
-        },
-      });
+    const prepare = prepareSecrets && !previewMode && secrets !== false ? async () => {
+      const prepared = await prepareSecrets();
+      const owner = secretScopeRef.current.channel;
+      if (owner && (owner.client !== prepared.client || owner.sessionId !== prepared.sessionId)) return undefined;
+      return prepared;
+    } : undefined;
+    const result = await resolveLargePaste(plan, {
+      remote: remotePaste,
+      canFile: !pureChat && (previewMode || !!importPaste),
+      channel: previewMode ? undefined : secretChannel,
+      prepare,
+      current,
+      ask: askPaste,
+    }).catch(cause => {
+      if (current() && !pasteAborted(cause)) setSecretPasteFailed(true);
     });
-    if (!current() || editorRef.current !== editor || choice === "cancel") return false;
-    restorePasteCaret();
+    if (!current() || editorRef.current !== editor || !result) return false;
+    const { choice, safe, sessionId } = result;
+    const normalized = plan.text;
+    const actions = latestPasteActions.current;
+    const range = restorePasteCaret();
     if (choice === "wrapped" || choice === "inline") {
-      insertPasteChip(editor, safe ?? [normalized], choice === "wrapped", sessionId);
+      actions.insertPasteChip(editor, safe ?? [normalized], choice === "wrapped", sessionId);
       return true;
     }
     if (choice === "editable") {
       if (safe) {
-        insertRichTextDoc(editor, safe, { ...(sessionId ? { sessionId } : {}), plainOnly: false });
+        actions.insertRichTextDoc(editor, safe, { ...(sessionId ? { sessionId } : {}), plainOnly: false });
       } else {
         dictationEditorRef.current?.beforeEdit();
         insertSerializedText(editor, normalized);
@@ -1714,11 +1745,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       }
       return true;
     }
-    // `choice === "file"`: never write secret-bearing pastes to a plain local file.
-    if (hasSecret) {
-      insertPasteChip(editor, safe ?? [normalized], false, sessionId);
-      return true;
-    }
+    if (choice !== "file" || safe) return false;
     if (previewMode) {
       const next = ++demoPasteCounterRef.current;
       dictationEditorRef.current?.beforeEdit();
@@ -1727,47 +1754,60 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       refreshMention();
       return true;
     }
-    if (!importAttachment) {
-      insertPasteChip(editor, [normalized], false, sessionId);
-      return true;
-    }
-    const loading = mountLoadingChip(editor, "file", zh ? "保存为会话文件…" : "Saving session file…");
+    if (!importPaste) return false;
+    const insertion = captureInsertion(editor, range ?? null);
+    const loading = createLoadingChipElement("file", actions.zh ? "保存为会话文件…" : "Saving session file…", document, actions.zh);
+    const controller = new AbortController();
+    activeLoadsRef.current.set(loading, { controller });
+    // Preparation can ask for a worktree. Keep the selected draft intact, even
+    // while uploading: the progress marker needs neither a deletion nor a space.
+    let mounted = false;
+    const active = () => current() && editorRef.current === editor && !controller.signal.aborted && (!mounted || editor.contains(loading));
+    controller.signal.onabort = () => {
+      if (current() && editorRef.current === editor && document.activeElement === editor) restorePasteCaret();
+    };
+    const onProgress = (percent: number) => {
+      if (!active()) return;
+      if (!mounted) {
+        insertion.range.insertNode(loading);
+        if (document.activeElement === editor) placeCaretAfter(loading);
+        mounted = true;
+      }
+      updateLoadingChipProgress(loading, percent);
+    };
+    let uri: string | undefined;
     try {
-      const imported = await importAttachment("paste.md", textToBase64(normalized), {
-        onProgress: percent => updateLoadingChipProgress(loading.element, percent),
-        signal: loading.controller.signal,
-      });
-      if (loading.controller.signal.aborted) {
-        finishLoadingChip(loading.element);
-        return false;
-      }
-      if (!current() || editorRef.current !== editor) {
-        finishLoadingChip(loading.element);
-        return false;
-      }
-      finishLoadingChip(loading.element, [document.createTextNode(`${imported.uri} `)]);
+      if (importPaste === importAttachment) onProgress(0);
+      uri = (await importPaste("paste.md", textToBase64(normalized), { onProgress, signal: controller.signal })).uri;
+    } catch (cause) {
+      if (pasteAborted(cause)) controller.abort();
+    }
+    if (!active()) { finishLoadingChip(loading); return false; }
+    if (!mounted) onProgress(0);
+    dictationEditorRef.current?.beforeEdit();
+    range?.deleteContents();
+    if (!/^\s/u.test(loading.nextSibling?.textContent ?? "")) loading.after(document.createTextNode(" "));
+    if (uri !== undefined) {
+      finishLoadingChip(loading, [document.createTextNode(uri)]);
       emit();
       refreshMention();
-      return true;
-    } catch (cause) {
-      const aborted = loading.controller.signal.aborted;
-      finishLoadingChip(loading.element);
-      if (aborted) return false;
-      if (!current() || editorRef.current !== editor) return false;
-      insertPasteChip(editor, [normalized], false, sessionId);
-      onError?.(cause instanceof Error
-        ? `${zh ? "保存会话文件失败，已改为折叠文本芯片：" : "Failed to save session file; attached as inline chip: "}${cause.message}`
-        : (zh ? "保存会话文件失败，已改为折叠文本芯片。" : "Failed to save session file; attached as inline chip."));
-      return true;
+    } else {
+      const latest = latestPasteActions.current;
+      latest.landChipIntoLoading(loading, {
+        kind: "paste", label: latest.zh ? "粘贴1" : "Paste1", atom: { type: "paste", n: 1, content: [normalized], wrapped: false },
+      });
+      latest.onError?.(latest.zh ? "保存会话文件失败，已改为折叠文本芯片。" : "Failed to save session file; attached as inline chip.");
     }
+    return true;
   };
 
   // Files on the clipboard (Explorer Ctrl+C, screenshot) become capsules. Rich
   // HTML (documents, web pages) becomes Markdown with ordered images; code-editor
   // copies and Ctrl+Shift+V stay plain text, so a pasted path stays a path.
+  const isImagePaste = (text: string) => !!resolveImagePaste && /\.(?:png|jpe?g|gif|webp|svg|svgz|bmp|tiff?|avif|heic|heif)["']?\s*$/iu.test(text);
   const pasteChecked = (
-    { plain: text, html, files, plainOnly }: PasteSnapshot,
-    rich = plainOnly ? null : richPasteFromHtml(html, text),
+    { plain: text, files, plainOnly }: PasteSnapshot,
+    rich: RichPaste | null,
   ): void => {
     const editor = editorRef.current;
     if (plainOnly) {
@@ -1797,8 +1837,14 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     if (!editor || text.length === 0) return;
-    if (resolveImagePaste && /\.(?:png|jpe?g|gif|webp|svg|svgz|bmp|tiff?|avif|heic|heif)["']?\s*$/iu.test(text)) {
+    if (resolveImagePaste && isImagePaste(text)) {
       void enqueueAttachment(async current => {
+        // The image resolver receives the entire clipboard, not just parsed paths.
+        if (remotePaste) {
+          const choice = await askPaste({ remote: remotePaste, lines: text.split(/\r\n?|\n/u).length, canFile: false, imagePaths: true });
+          if (!current() || choice === "cancel") return false;
+          if (choice !== "images") { insertPlainText(editor, text); emit(); return true; }
+        }
         let images: readonly PromptImage[] | undefined;
         try { images = await resolveImagePaste(text); }
         catch (cause) { if (current()) { insertPlainText(editor, text); emit(); } throw cause; }
@@ -1807,18 +1853,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         else { insertPlainText(editor, text); emit(); }
         return true;
       });
-      return;
-    }
-    if (shouldOfferLargePaste(text, plainOnly)) {
-      const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-      const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0).cloneRange() : undefined;
-      const restore = () => {
-        if (!range || !editor.contains(range.commonAncestorContainer)) return;
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      };
-      void enqueueAttachment(current => applyLargePaste(editor, normalized, undefined, undefined, restore, current));
       return;
     }
     dictationEditorRef.current?.beforeEdit();
@@ -1839,52 +1873,59 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const editor = editorRef.current;
     if (!data || !editor) return;
     event.preventDefault();
-    const custom = snapshot.plainOnly || snapshot.files.length ? undefined : readRichClipboard(data, secretChannel?.sessionId);
-    if (previewMode || secrets === false) {
-      setSecretPasteFailed(false);
-      if (custom?.some(part => typeof part !== "string")) {
-        insertRichTextDoc(editor, custom, { plainOnly: false });
-        return;
-      }
-      pasteChecked(snapshot);
-      return;
-    }
     const { plain, html, plainOnly } = snapshot;
+    const custom = plainOnly || snapshot.files.length ? undefined : readRichClipboard(data, secretChannel?.sessionId);
     const rich = !plainOnly ? richPasteFromHtml(html, plain) : null;
-    const htmlText = rich?.parts.map(part => part.kind === "text" ? part.text : part.alt).join("") ?? "";
+    const plan = !plainOnly && !custom && !rich && !snapshot.files.length && (remotePaste || !isImagePaste(plain))
+      ? largePastePlan(plain, inputPreferences, lookupSessions?.copiedIdentity) : undefined;
     const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0).cloneRange() : undefined;
+    // Cloned ranges still track edits. Capture the text before detection or a
+    // consent dialog can yield to a newer draft.
+    const selected = range?.toString();
+    const enqueuePaste: typeof enqueueAttachment = work =>
+      enqueueAttachment(current => work(() => current() && range?.toString() === selected));
     const restorePasteCaret = () => {
       if (!range || !editor.contains(range.commonAncestorContainer)) return;
       const selection = window.getSelection();
       selection?.removeAllRanges();
-      selection?.addRange(range);
+      selection?.addRange(range.cloneRange());
+      return range;
     };
-    if (!plain && !htmlText && !custom) { pasteChecked(snapshot, rich); return; }
     setSecretPasteFailed(false);
+    if (plan) {
+      void enqueuePaste(current => applyLargePaste(editor, plan, restorePasteCaret, current));
+      return;
+    }
+    if (previewMode || secrets === false) {
+      if (custom?.some(part => typeof part !== "string")) insertRichTextDoc(editor, custom, { plainOnly: false });
+      else pasteChecked(snapshot, rich);
+      return;
+    }
+    const htmlText = rich?.parts.map(part => part.kind === "text" ? part.text : part.alt).join("") ?? "";
+    if (!plain && !htmlText && !custom) { pasteChecked(snapshot, rich); return; }
     const scopeVersion = secretScopeRef.current.version;
-    void enqueueAttachment(async current => {
+    void enqueuePaste(async current => {
       try {
         let channel = secretChannel;
         let safe: readonly RichTextPart[] | undefined;
         let images: readonly PromptImage[] = [];
-        if (!channel) {
+        if (!channel || remotePaste) {
           const needsSecrets = await pasteNeedsSecrets(plain, rich, custom);
           if (!current() || editorRef.current !== editor) return false;
           if (!needsSecrets) {
             if (!custom) {
               restorePasteCaret();
-              const isPlainTextPaste = snapshot.files.length === 0 && !rich && !(resolveImagePaste && /\.(?:png|jpe?g|gif|webp|svg|svgz|bmp|tiff?|avif|heic|heif)["']?\s*$/iu.test(plain));
-              if (isPlainTextPaste && shouldOfferLargePaste(plain, plainOnly)) {
-                const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-                return await applyLargePaste(editor, normalized, undefined, undefined, restorePasteCaret, current);
-              }
               pasteChecked(snapshot, rich);
               return true;
             }
             safe = custom;
           } else {
+            if (remotePaste) {
+              const choice = await askPaste({ remote: remotePaste, lines: (plain || htmlText).split(/\r\n?|\n/u).length, canFile: false, needsProtection: true });
+              if (!current() || choice === "cancel") return false;
+            }
             channel = secretScopeRef.current.channel ?? await prepareSecrets?.();
-            if (!channel) { setSecretPasteFailed(true); return false; }
+            if (!channel) { if (current()) setSecretPasteFailed(true); return false; }
           }
         }
         const ownsChannel = () => {
@@ -1895,7 +1936,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         if (!current() || !ownsChannel()) return false;
         if (channel && !safe) {
           const { client, sessionId } = channel;
-          const detect = (text: string) => client.query("secrets.detectPaste", { sessionId, text });
+          // Remote detection only runs after a local hit and explicit consent.
+          // Protect each run independently: one protected atom cannot excuse a
+          // second sensitive run left as plain text in a nested paste.
+          let protectedText = false;
+          const detect = async (text: string) => {
+            const result = await client.query("secrets.detectPaste", { sessionId, text });
+            if (result.detected) protectedText = true;
+            else if (remotePaste && await pasteNeedsSecrets(text, null)) throw new Error("Paste protection unavailable");
+            return result;
+          };
           if (custom) {
             safe = await protectPasteText(custom, detect);
           } else if (rich && snapshot.files.every(isImageFile)) {
@@ -1908,19 +1958,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             const converted = htmlText && htmlText !== plain ? await detect(htmlText) : undefined;
             safe = result.detected ? result.richText : converted?.detected ? converted.richText : undefined;
           }
+          // HTML conversion can change the spelling that originally matched.
+          if (remotePaste && !custom && !protectedText) throw new Error("Paste protection unavailable");
         }
         if (!current() || editorRef.current !== editor || !ownsChannel()) return false;
         restorePasteCaret();
-        const isPlainTextPaste = !custom && snapshot.files.length === 0 && !rich && !(resolveImagePaste && /\.(?:png|jpe?g|gif|webp|svg|svgz|bmp|tiff?|avif|heic|heif)["']?\s*$/iu.test(plain));
-        if (isPlainTextPaste && shouldOfferLargePaste(plain, plainOnly)) {
-          const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-          return await applyLargePaste(editor, normalized, safe, channel?.sessionId, restorePasteCaret, current);
-        }
         if (!safe) { pasteChecked(snapshot, rich); return true; }
         insertRichTextDoc(editor, safe, { ...(channel ? { sessionId: channel.sessionId } : {}), images, plainOnly, ...(!custom && !rich ? { original: plain } : {}) });
         return true;
-      } catch {
-        if (current()) setSecretPasteFailed(true);
+      } catch (cause) {
+        if (current() && !pasteAborted(cause)) setSecretPasteFailed(true);
         return false;
       }
     });
@@ -2225,7 +2272,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           const loadingChip = target.closest(".cm-chip-x")?.closest<HTMLElement>(".cm-chip[data-loading]");
           if (loadingChip) {
             event.preventDefault();
-            activeLoadsRef.current.get(loadingChip)?.abort();
+            activeLoadsRef.current.get(loadingChip)?.controller.abort();
             finishLoadingChip(loadingChip);
             return;
           }
@@ -2366,18 +2413,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         syncChipTruncation(editor);
         emit();
       }} /> : null}
-      {largePaste ? (
-        <LargePasteMenu
-          lines={largePaste.lines}
-          canFile={!pureChat && largePaste.canFile}
-          secretProtected={largePaste.secretProtected}
-          onChoose={largePaste.resolve}
-        />
-      ) : null}
+      {largePaste ? <LargePasteMenu {...largePaste} onChoose={largePaste.resolve} /> : null}
       {pastePreview ? (
         <PasteChipPreview
           label={pastePreview.label}
           atom={pastePreview.atom}
+          remote={secrets === false ? undefined : remotePaste}
           onClose={() => setPastePreview(undefined)}
           onSave={text => editPaste(pastePreview.chipId, text)}
           onToggleWrapped={() => {

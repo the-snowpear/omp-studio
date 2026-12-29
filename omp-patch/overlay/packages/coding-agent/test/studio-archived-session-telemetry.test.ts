@@ -100,6 +100,9 @@ function fixtureAssistantMessage(): AssistantMessage {
 			cacheRead: 100,
 			cacheWrite: 60,
 			totalTokens: 1_200,
+			contextTokens: 800,
+			contextTokensSource: "server",
+			server: { webSearch: 2 },
 			reasoningTokens: 12,
 			cost: { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0, total: 0.03 },
 		},
@@ -216,6 +219,14 @@ describe("studio archived session telemetry probe", () => {
 			expect(telemetry.context).not.toBeNull();
 			const context = telemetry.context;
 			if (context === null) return;
+			// A historical response retains its own report; the cold probe does not own a live server session.
+			expect(telemetry.lastCompletedTurn).toMatchObject({
+				contextTokens: 800,
+				contextTokensSource: "server",
+				server: { webSearch: 2 },
+			});
+			expect(context.contextTokensSource).toBe("estimate");
+			expect(context.serverContextTokens).toBeUndefined();
 			expect(context.contextWindow).toBeGreaterThan(0);
 			for (const value of [
 				context.systemPromptTokens,

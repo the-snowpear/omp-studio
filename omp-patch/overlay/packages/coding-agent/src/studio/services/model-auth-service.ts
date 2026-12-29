@@ -166,6 +166,7 @@ export class StudioModelAuthService {
 					const storageProvider = getOAuthCredentialProvider(provider.id);
 					const policy = authPolicyFor(provider.id);
 					const rows = auth.credentials.list(storageProvider);
+					const credentialSource = auth.keys.source(storageProvider)?.kind;
 					const warning = loginRiskWarning(provider.id);
 					const pauseReason = providerPauseReason(provider.id);
 					return {
@@ -198,8 +199,9 @@ export class StudioModelAuthService {
 						available: provider.available && pauseReason === undefined,
 						paused: pauseReason !== undefined,
 						...(pauseReason === undefined ? {} : { pauseReason }),
+						...(credentialSource && { credentialSource }),
 						authenticated:
-							auth.keys.source(storageProvider) !== undefined ||
+							credentialSource !== undefined ||
 							(provider.id === GOOGLE_PLAN && rows.some(row => row.credential.type === "oauth")),
 						kind: policy?.login?.kind === "api-key" ? ("api-key" as const) : ("oauth" as const),
 						credentials: toLogoutAccounts(storageProvider, rows).map(row => ({

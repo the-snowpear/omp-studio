@@ -138,6 +138,7 @@ export const WORKBENCH_VIEW_KINDS = [
 	"accounts.status.details",
 	"session.speed.get",
 	"session.warming.get",
+	"session.modelRoles.get",
 	"models.presets.list",
 	"search.credentials.list",
 	"worktrees.session.create.status",
@@ -190,41 +191,6 @@ export function isWorkbenchViewKind(kind: string): kind is WorkbenchViewKind {
 	return (WORKBENCH_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
-/** Upstream artwork is rendered from the shareable report inside the Runtime. */
-export interface WrappedCardView {
-	readonly id: string;
-	readonly category: "intro" | "time" | "voice" | "models" | "agent" | "projects" | "outro";
-	readonly title: string;
-	readonly description: string;
-	readonly svg: string;
-}
-
-export type WrappedDeck =
-	| {
-			readonly year: number;
-			readonly available: false;
-			readonly minimumPrompts: number;
-			readonly minimumDays: number;
-	  }
-	| {
-			readonly year: number;
-			readonly available: true;
-			readonly deckId: string;
-			readonly durationMs: number;
-			readonly cards: readonly WrappedCardView[];
-	  };
-
-/** Offsets refer to the original GIF bytes. Each fragment is encoded independently. */
-export type WrappedGifPart =
-	| {
-			readonly pending: true;
-	  }
-	| {
-			readonly pending: false;
-			readonly data: string;
-			readonly next?: number;
-	  };
-
 /** One ordered Base64 fragment. Offsets count encoded characters. */
 export interface ComposerImageStage {
 	kind: "composer.image.stage";
@@ -239,18 +205,6 @@ export interface ComposerImageStage {
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
 	| ComposerImageStage
-	| {
-			kind: "stats.wrapped.read";
-			sessionId: string;
-			year?: string;
-	  }
-	| {
-			kind: "stats.wrapped.gif";
-			sessionId: string;
-			deckId: string;
-			ids: readonly string[];
-			offset: number;
-	  }
 	| {
 			kind: "runtime.views.workbenchRead";
 			sessionId: string;
@@ -443,8 +397,6 @@ export interface RuntimeViewResultMap
 	"composer.image.stage": {
 		staged: boolean;
 	};
-	"stats.wrapped.read": WrappedDeck;
-	"stats.wrapped.gif": WrappedGifPart;
 	"composer.mentions.read": ComposerMentionResult;
 	"runtime.close.confirm": {
 		allowed: boolean;
@@ -513,8 +465,6 @@ export interface RuntimeViewResultMap
 
 export const RUNTIME_VIEW_KINDS = [
 	"runtime.views.workbenchRead",
-	"stats.wrapped.read",
-	"stats.wrapped.gif",
 	"session.tree.graph",
 	"session.tree.compare",
 	"tan.list",

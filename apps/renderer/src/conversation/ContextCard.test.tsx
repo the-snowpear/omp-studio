@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { SessionId, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
+import { I18nProvider } from "../i18n";
 import { ContextCard, ContextDockCard } from "./ContextCard";
 import { previewChatInspector } from "../preview/chatModePreview";
 import { PREVIEW_CONTEXT_CARD } from "../preview/contextCardPreview";
@@ -28,6 +29,38 @@ describe("ContextCard", () => {
     rerender(<ContextCard context={{ ...PREVIEW_CONTEXT_CARD, usedTokens: 420_400, messagesTokens: 323_400, percent: 42.04 }} onOpenDetails={() => {}} />);
     expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("42.04");
     expect(rows[5]?.textContent).toContain("579.6k58.0%");
+  });
+
+  it("keeps measurement source and server request counts visible alongside the session threshold", () => {
+    const card = (lang: "zh" | "en", source: "live" | "archive-recomputed") => <I18nProvider forcedLanguage={lang}>
+      <ContextCard context={PREVIEW_CONTEXT_CARD} server={{ webSearch: 2 }} source={source} thresholdControl={<span>85%</span>} />
+    </I18nProvider>;
+    const view = render(card("zh", "live"));
+    expect(screen.getByText("服务端实测")).toBeTruthy();
+    expect(screen.getByText(/搜索 2 次/)).toBeTruthy();
+    view.rerender(card("en", "live"));
+    expect(screen.getByText("Server-reported")).toBeTruthy();
+    expect(screen.getByText(/Search: 2/)).toBeTruthy();
+    view.rerender(card("zh", "archive-recomputed"));
+    expect(screen.getByText("归档 · 重新估算")).toBeTruthy();
+    expect(screen.queryByText("服务端实测")).toBeNull();
+  });
+
+  it("labels the gap in older snapshots separately from instructions and free space across language switches", () => {
+    const context = { ...liveTelemetry.context!, usedTokens: 3200, percent: 2.5 };
+    const card = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <ContextCard context={context} source="persisted" />
+    </I18nProvider>;
+    const view = render(card("zh"));
+    expect(screen.getByRole("img", { name: "未归属 · 800 tokens" })).toBeTruthy();
+    expect(screen.queryByText("指令文件")).toBeNull();
+    view.rerender(card("en"));
+    expect(screen.getByText("Unattributed")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Messages · 1.4k tokens" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Free space · 124.8k tokens" })).toBeTruthy();
+    view.rerender(card("zh"));
+    expect(screen.getByText("未归属")).toBeTruthy();
+    expect(screen.queryByText("Unattributed")).toBeNull();
   });
 
   it("shows an honest empty state without fixture numbers or an unusable detail action", () => {
@@ -78,9 +111,19 @@ describe("ContextDockCard data sources", () => {
     const query = vi.fn();
     window.history.replaceState(null, "", "/?preview=1&marks=off");
     try {
-      render(<PreviewModeProvider><ContextDockCard client={{ query } as unknown as StudioClient} visible viewedSessionId={archivedId} liveSessionId={liveId} liveTelemetry={liveTelemetry} onOpenDetails={() => {}} /></PreviewModeProvider>);
+      const client = { query } as unknown as StudioClient;
+      const preview = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+        <PreviewModeProvider><ContextDockCard client={client} visible viewedSessionId={archivedId} liveSessionId={liveId} liveTelemetry={liveTelemetry} onOpenDetails={() => {}} /></PreviewModeProvider>
+      </I18nProvider>;
+      const view = render(preview("zh"));
       expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("22.04");
       expect(screen.getByText("220.4k")).toBeTruthy();
+      expect(screen.getByText("指令文件")).toBeTruthy();
+      view.rerender(preview("en"));
+      expect(screen.getByText("Instruction files")).toBeTruthy();
+      expect(screen.queryByText("Unattributed")).toBeNull();
+      view.rerender(preview("zh"));
+      expect(screen.getByText("指令文件")).toBeTruthy();
       expect(query).not.toHaveBeenCalled();
     } finally {
       window.history.replaceState(null, "", "/");

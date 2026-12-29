@@ -139,7 +139,7 @@ test("an HTTP rejection is returned without another network route or request rep
 
 test("pinned Bun fetch uses proxy URL credentials without converting them to target credentials", { skip: !process.env.BUN_EXE }, async () => {
   const bun = process.env.BUN_EXE!;
-  assert.equal((await execFileAsync(bun, ["--version"], { windowsHide: true })).stdout.trim(), "1.4.4");
+  assert.equal((await execFileAsync(bun, ["--version"], { windowsHide: true })).stdout.trim(), "1.5.0");
   const f = await fixture();
   try {
     const script = `const output = []; for (const authorization of [undefined, "Bearer bun-model-token"]) {

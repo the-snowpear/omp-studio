@@ -281,6 +281,7 @@ describe("Aside while main works", () => {
 			asideEnabled: () => true,
 			returnQuestions: async (id, pending, stop) => {
 				returned.push([id, pending.map(item => item.question), stop]);
+				return stop ? "held" : "sent";
 			},
 		});
 		const first = service.askWhileWorking("  keep whitespace  ");
@@ -290,7 +291,11 @@ describe("Aside while main works", () => {
 		service.endWorkingSpan(stopped);
 		run.resolve({ messages: [], replyText: "late", assistantMessage: assistant("late") });
 		await service.settle();
-		expect(service.get(first.ephemeralId).status).toBe("aborted");
+		expect(service.get(first.ephemeralId)).toMatchObject({
+			status: "aborted",
+			queued: 0,
+			handBack: { count: 2, state: stopped ? "held" : "sent" },
+		});
 		expect(returned).toEqual([["session-1", ["  keep whitespace  ", "second"], stopped]]);
 		service.dispose();
 	});

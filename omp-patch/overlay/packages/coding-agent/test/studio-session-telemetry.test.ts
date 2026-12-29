@@ -395,6 +395,51 @@ describe("studio session telemetry", () => {
 		projector.dispose();
 	});
 
+	test("native occupancy wins over billing and local weights only while a valid server anchor exists", () => {
+		const reply = assistant(1_000, 12);
+		Object.assign(reply.usage, { contextTokens: 30, server: { webSearch: 2, webFetch: 1 } });
+		const session = {
+			getSessionStats: () => ({
+				tokens: { input: 100, output: 12, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 112 },
+				cost: 0,
+			}),
+			getContextBreakdown: () => ({
+				contextWindow: 100,
+				anchored: true,
+				usedTokens: 90,
+				systemPromptTokens: 5,
+				systemContextTokens: 1,
+				instructionFilesTokens: 4,
+				systemToolsTokens: 0,
+				skillsTokens: 0,
+				messagesTokens: 80,
+			}),
+			model: { toolSchemasInContext: false },
+			messages: [reply],
+			getServerManagedOccupancy: () =>
+				reply.usage.contextTokensSource === "estimate" ? undefined : { tokens: 35, anchorMessage: reply },
+		};
+		const sample = () => buildStudioSessionTelemetry({ session, sessionId: "s", capturedAt: "now" });
+		const live = sample();
+		expect(live.context).toMatchObject({
+			usedTokens: 35,
+			percent: 35,
+			contextTokensSource: "server",
+			serverContextTokens: 30,
+			instructionFilesTokens: 4,
+			toolSchemasInContext: false,
+		});
+		expect(live.lastCompletedTurn).toMatchObject({
+			contextTokens: 30,
+			contextTokensSource: "server",
+			server: { webSearch: 2, webFetch: 1 },
+		});
+		expect(live.tokens.total).toBe(112);
+		reply.usage.contextTokensSource = "estimate";
+		expect(sample().context).toMatchObject({ usedTokens: 90, contextTokensSource: "estimate" });
+		expect(sample().lastCompletedTurn?.contextTokensSource).toBe("estimate");
+	});
+
 	test("the shared builder clamps non-finite usage to zero", () => {
 		const telemetry = buildStudioSessionTelemetry({
 			sessionId: "session-nan",
@@ -438,6 +483,8 @@ describe("studio session telemetry", () => {
 			usedTokens: 0,
 			percent: 0,
 			anchored: false,
+			contextTokensSource: "estimate",
+			instructionFilesTokens: 0,
 			systemPromptTokens: 1,
 			systemContextTokens: 0,
 			systemToolsTokens: 2,

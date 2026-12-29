@@ -11,12 +11,11 @@ import {
 	installRelayExtension,
 	readRelayInstallRegistry,
 	registeredRelayExtensionIds,
-	type RelayInstallSyncResult,
 	syncRelayInstalls,
 } from "../../../tools/browser/relay/installs";
 import {
-	refreshRelayNativeHost,
 	registerRelayNativeHost,
+	type RelayNativeHostFailure,
 	writeRelayNativeHost,
 } from "../../../tools/browser/relay/native-host-manifest";
 import { requestRelayRestart } from "../../../tools/browser/relay/probe";
@@ -50,24 +49,34 @@ import {
 	parseRegDefaultSz,
 	readJsonSafe,
 } from "./platform-probe";
+function manifestWarnings(failures: RelayNativeHostFailure[]): string[] {
+	return failures.map(({ manifest, error }) => {
+		const message = error instanceof Error ? error.message : String(error);
+		return runtimeText(
+			`无法写入浏览器清单 ${manifest}：${message}`,
+			`Could not write browser manifest ${manifest}: ${message}`,
+		);
+	});
+}
+
 export class ChromeRelayMutations {
 	constructor(readonly probe: ChromeRelayPlatformProbe) {}
 	async #registerNativeHost(
 		extensionIds: readonly string[],
-	): Promise<{ manifestPaths: string[]; registryUpdated: boolean }> {
+	): Promise<{ manifestPaths: string[]; registryUpdated: boolean; warnings: string[] }> {
 		const platform = this.probe.platform();
-		if (!this.probe.hasCustomInstallScope()) {
-			const manifestPaths = await writeRelayNativeHost(extensionIds, this.probe.hostOptions());
-			if (platform !== "win32" || manifestPaths.length === 0) {
-				return { manifestPaths, registryUpdated: false };
-			}
-			await registerRelayNativeHost(extensionIds);
-			return { manifestPaths, registryUpdated: true };
+		if (platform === "win32" && !this.probe.hasCustomInstallScope()) {
+			const failures = await registerRelayNativeHost(extensionIds);
+			return {
+				manifestPaths: this.probe.manifestPaths().map(row => row.path),
+				registryUpdated: true,
+				warnings: manifestWarnings(failures),
+			};
 		}
-		const manifestPaths = await writeRelayNativeHost(extensionIds, this.probe.hostOptions());
-		if (platform !== "win32" || manifestPaths.length === 0) {
-			return { manifestPaths, registryUpdated: false };
-		}
+		const { manifests: manifestPaths, failures } = await writeRelayNativeHost(extensionIds, this.probe.hostOptions());
+		const warnings = manifestWarnings(failures);
+		if (platform !== "win32" || manifestPaths.length === 0)
+			return { manifestPaths, registryUpdated: false, warnings };
 		const runRegistry = this.probe.environment.runRegistry ?? defaultRunRegistry;
 		for (const { key } of WIN_NATIVE_HOST_KEYS) {
 			const result = await runRegistry(["add", key, "/ve", "/t", "REG_SZ", "/d", manifestPaths[0]!, "/f"]);
@@ -80,11 +89,7 @@ export class ChromeRelayMutations {
 				);
 			}
 		}
-		return { manifestPaths, registryUpdated: true };
-	}
-
-	async #refreshNativeHost(extensionIds: readonly string[]): Promise<void> {
-		await refreshRelayNativeHost(extensionIds, this.probe.hostOptions());
+		return { manifestPaths, registryUpdated: true, warnings };
 	}
 
 	async #restartOutdatedRelays(): Promise<string[]> {
@@ -135,9 +140,8 @@ export class ChromeRelayMutations {
 		const targetDir = path.resolve(options.dir ?? locations.defaultDir);
 		const canonicalDir = await installRelayExtension(targetDir, locations);
 		const extensionIds = await registeredRelayExtensionIds(locations);
-		const { manifestPaths } = await this.#registerNativeHost(extensionIds);
+		const { manifestPaths, warnings } = await this.#registerNativeHost(extensionIds);
 		const extensionId = extensionIdForPath(canonicalDir, this.probe.platform());
-		const warnings: string[] = [];
 
 		let profileInstalls: ChromeRelayProfileInstallReport[] = [];
 		let profileInstallError: string | undefined;
@@ -182,24 +186,12 @@ export class ChromeRelayMutations {
 
 	async sync(options: { restartOutdatedRelay?: boolean } = {}): Promise<ChromeRelayHostSyncResult> {
 		const locations = await this.probe.installLocations();
-		const rawResults: RelayInstallSyncResult[] = await syncRelayInstalls({
+		const rawResults = await syncRelayInstalls({
 			mode: "explicit",
 			...locations,
+			nativeHost: this.probe.hostOptions(),
 		});
 		const warnings = rawResults.filter(r => r.status === "failed").map(r => `${r.dir}: ${r.error}`);
-		try {
-			const extensionIds = await registeredRelayExtensionIds(locations);
-			if (extensionIds.length > 0) await this.#refreshNativeHost(extensionIds);
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			warnings.push(
-				runtimeText(
-					`无法刷新 Native Host：${message}`,
-					`Could not refresh the omp native messaging host: ${message}`,
-				),
-			);
-		}
-
 		const restartedEndpoints = options.restartOutdatedRelay ? await this.#restartOutdatedRelays() : [];
 		const status = await this.probe.getStatus();
 		warnings.push(...status.policy.denials.map(d => d.reason));
@@ -221,27 +213,32 @@ export class ChromeRelayMutations {
 		) {
 			const installedDir = await installRelayExtension(path.resolve(options.dir ?? locations.defaultDir), locations);
 			const ids = await registeredRelayExtensionIds(locations);
-			await this.#registerNativeHost(ids);
+			const { warnings } = await this.#registerNativeHost(ids);
 			const restartedEndpoints = options.restartOutdatedRelay !== false ? await this.#restartOutdatedRelays() : [];
 			const status = await this.probe.getStatus({ dir: installedDir });
 			return {
 				action: "update",
 				results: [{ dir: installedDir, status: "written", ompVersion: VERSION }],
 				restartedEndpoints,
-				warnings: status.policy.denials.map(d => d.reason),
+				warnings: [...warnings, ...status.policy.denials.map(d => d.reason)],
 				status,
 			};
 		}
-		const rawResults = await syncRelayInstalls({ mode: "explicit", ...locations });
+		const rawResults = await syncRelayInstalls({
+			mode: "explicit",
+			...locations,
+			nativeHost: this.probe.hostOptions(),
+		});
 		const ids = await registeredRelayExtensionIds(locations).catch(() => []);
+		let hostWarnings: string[] = [];
 		if (ids.length > 0) {
 			const hostStatus = await this.probe.inspectNativeHost(ids);
-			if (hostStatus.needsRepair) await this.#registerNativeHost(ids);
-			else await this.#refreshNativeHost(ids);
+			if (hostStatus.needsRepair) hostWarnings = (await this.#registerNativeHost(ids)).warnings;
 		}
 		const restartedEndpoints = options.restartOutdatedRelay !== false ? await this.#restartOutdatedRelays() : [];
 		const status = await this.probe.getStatus({ dir: options.dir });
 		const warnings = [
+			...hostWarnings,
 			...rawResults.filter(r => r.status === "failed").map(r => `${r.dir}: ${r.error}`),
 			...status.policy.denials.map(d => d.reason),
 		];
@@ -270,7 +267,11 @@ export class ChromeRelayMutations {
 		}
 		const syncResults =
 			extensionIds.length > 0
-				? ((await syncRelayInstalls({ mode: "explicit", ...locations })) as ChromeRelayHostSyncItem[])
+				? ((await syncRelayInstalls({
+						mode: "explicit",
+						...locations,
+						nativeHost: this.probe.hostOptions(),
+					})) as ChromeRelayHostSyncItem[])
 				: [];
 		if (options.installIfMissing !== false) {
 			for (const [index, item] of syncResults.entries()) {
@@ -293,7 +294,7 @@ export class ChromeRelayMutations {
 			extensionIds.length > 0
 				? extensionIds
 				: [extensionIdForPath(path.resolve(locations.defaultDir), this.probe.platform())];
-		const { manifestPaths, registryUpdated } = await this.#registerNativeHost(idsToRegister);
+		const { manifestPaths, registryUpdated, warnings: hostWarnings } = await this.#registerNativeHost(idsToRegister);
 
 		const warnings = syncResults.flatMap(item =>
 			item.status === "failed"
@@ -304,6 +305,7 @@ export class ChromeRelayMutations {
 		);
 		let profileInstalls: ChromeRelayProfileInstallReport[] = [];
 		let profileInstallError: string | undefined;
+		warnings.push(...hostWarnings);
 		if (options.repairProfile) {
 			const registry = await readRelayInstallRegistry(locations.registryFile).catch(() => ({ installs: [] }));
 			const targetDir = registry.installs[0]?.dir ?? locations.defaultDir;

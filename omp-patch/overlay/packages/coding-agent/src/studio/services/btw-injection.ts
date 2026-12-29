@@ -73,10 +73,12 @@ export async function returnAsideQuestions(
 					followUps: rest.map(({ question, images }) => ({ text: question, richText: [question], images })),
 				}),
 			);
-			return;
+			return "sent" as const;
 		} catch {
 			// A failed admission leaves the original inputs available for explicit recovery.
 		}
 	}
-	if (session.sessionId === sessionId) for (const item of pending) session.holdStudioInput(item.question, item.images);
+	if (session.sessionId !== sessionId) return;
+	for (const item of pending) session.holdStudioInput(item.question, item.images);
+	return "held" as const;
 }

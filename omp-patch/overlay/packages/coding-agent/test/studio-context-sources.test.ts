@@ -7,6 +7,8 @@ import { AgentSession } from "../src/session/agent-session";
 import { SessionManager } from "../src/session/session-manager";
 import { buildSystemPrompt } from "../src/system-prompt";
 import { StudioContextViewService } from "../src/studio/services/context-view-service";
+import { StudioSessionCompactionService } from "../src/studio/services/session-compaction-service";
+import { buildStudioSessionTelemetry } from "../src/studio/session-telemetry";
 
 const sessions: AgentSession[] = [];
 afterEach(async () => {
@@ -22,7 +24,7 @@ const skill: Skill = {
 };
 const secret = "sk-ant-api03-aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcdef";
 
-async function fixture(changed = false): Promise<StudioContextViewService> {
+async function fixture(changed = false, compaction = false): Promise<StudioContextViewService> {
 	const built = await buildSystemPrompt({
 		cwd: import.meta.dir,
 		personality: "none",
@@ -40,7 +42,7 @@ async function fixture(changed = false): Promise<StudioContextViewService> {
 	const session = new AgentSession({
 		agent: new Agent({ initialState: { model, systemPrompt: prompt, tools: [], messages: [] } }),
 		sessionManager: SessionManager.inMemory(),
-		settings: Settings.isolated({ "compaction.enabled": false, "todo.enabled": false }),
+		settings: Settings.isolated({ "compaction.enabled": compaction, "todo.enabled": false }),
 		modelRegistry: { getApiKey: async () => "test-key" } as never,
 		toolRegistry: new Map(),
 		builtInToolNames: [],
@@ -50,6 +52,23 @@ async function fixture(changed = false): Promise<StudioContextViewService> {
 	sessions.push(session);
 	return new StudioContextViewService(session);
 }
+
+test("the snapshot and telemetry share native server occupancy while retaining the session trigger", async () => {
+	const service = await fixture(false, true);
+	const session = service.session;
+	const policy = await new StudioSessionCompactionService(session).set("75%");
+	const sessionId = session.sessionId;
+	Object.defineProperty(session, "getServerManagedOccupancy", {
+		value: () => ({ tokens: 1234, anchorMessage: { usage: { contextTokens: 1200 } } }),
+	});
+	const telemetry = buildStudioSessionTelemetry({ sessionId, session, capturedAt: "now" });
+	const index = service.execute({ kind: "context.view.open", sessionId });
+	expect(index).toMatchObject({ usedTokens: 1234, contextTokensSource: "server", serverContextTokens: 1200 });
+	expect(telemetry.context?.usedTokens).toBe(index.usedTokens);
+	expect(index.thresholdTokens).toBe(policy.triggerTokens);
+	expect(index.usedTokens + index.freeTokens + index.bufferTokens).toBe(index.contextWindow);
+	expect(telemetry.context?.instructionFilesTokens).toBeGreaterThan(0);
+});
 
 test("redacted paged source markers locate the native entry even beyond the first list page", async () => {
 	const service = await fixture();

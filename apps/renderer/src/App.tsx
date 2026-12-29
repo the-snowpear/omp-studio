@@ -26,12 +26,12 @@ import { isUnknownWorkspaceError } from "./hostError";
 import { type ClientState } from "@omp-studio/client";
 import { clientShellChanged, shouldRecordShellEvent } from "./shellMemory";
 import { Icon } from "./icons";
-import { I18nProvider, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 import { createShellModelLoader } from "./shellModelLoader";
 import { TerminalSessionsProvider } from "./terminalSessions";
 import { TipHost } from "./TipHost";
 import "./agents/agents.css";
-import { PreviewModeProvider, usePreviewMode } from "./preview/PreviewContext";
+import { PreviewModeProvider, usePreviewMode, WorkbenchLanguage } from "./preview/PreviewContext";
 import { setStartupPreview } from "./startupProgress";
 import { getAppSettings, writeLastRoute } from "./settings/appSettings";
 import { OnboardingHost } from "./onboarding/OnboardingHost";
@@ -66,7 +66,7 @@ function StartupPreviewSync() {
 }
 
 export function App({ client }: { readonly client: StudioClient }) {
-  return <PreviewModeProvider><StartupPreviewSync /><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
+  return <PreviewModeProvider><StartupPreviewSync /><FileCloseDialog /><ConversationWidthProvider><WorkbenchLanguage><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></WorkbenchLanguage></ConversationWidthProvider></PreviewModeProvider>;
 }
 
 function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }

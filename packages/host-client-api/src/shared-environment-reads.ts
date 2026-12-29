@@ -98,7 +98,14 @@ export class SharedRuntimeReadCache {
     expectedEpoch: number,
     expectedFingerprint: Promise<string | undefined>,
   ): void {
+    if (expectedEpoch !== this.#modelWriteEpoch) return;
     const key = scopeKey(input);
+    // Workspace drafts must not inherit a transcript's role-dependent model allowlist.
+    if (model.modelRoleStorage === "session" || model.roles.some(role => role.scope === "session")) {
+      this.#pendingStores.delete(key);
+      this.#models.delete(key);
+      return;
+    }
     const task = expectedFingerprint
       .then(async fingerprint => {
         if (fingerprint === undefined || expectedEpoch !== this.#modelWriteEpoch) return;

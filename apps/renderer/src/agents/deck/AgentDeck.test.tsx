@@ -84,13 +84,16 @@ describe("Agents deck", () => {
     const view = render(deck(agents, { links: link, client: host }));
     fireEvent.click(card(/deps 子 Agent/));
     const sheet = screen.getByRole("dialog", { name: "deps 子 Agent" });
-    fireEvent.click(within(sheet).getByRole("button", { name: "停止" }));
+    fireEvent.click(within(sheet).getByRole("button", { name: "终止代理" }));
     expect(host.command).not.toHaveBeenCalled();
     view.rerender(deck(agents.map(agent => agent.agentId === DEPS ? { ...agent, generation: 8 as StudioAgentSnapshot["generation"] } : agent), { links: link, client: host }));
     const confirm = within(sheet).getByRole("alertdialog");
-    await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "停止" })); });
+    await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "终止代理" })); });
+    expect(host.command).not.toHaveBeenCalled();
+    view.rerender(deck(agents, { links: link, client: host }));
+    await act(async () => { fireEvent.click(within(confirm).getByRole("button", { name: "终止代理" })); });
     expect(host.command).toHaveBeenCalledWith("agent.kill", { agentId: DEPS, expectedGeneration: 7 });
-    expect(await within(sheet).findByText("已请求停止 deps 子 Agent")).toBeTruthy();
+    expect(await within(sheet).findByText("已终止 deps 子 Agent")).toBeTruthy();
   });
 
   it("never sends commands from preview", () => {
@@ -98,7 +101,7 @@ describe("Agents deck", () => {
     const host = client();
     render(<PreviewModeProvider switchEnabled>{deck(getPreviewDockAgents(true), { links: links(), client: host })}</PreviewModeProvider>);
     fireEvent.click(card(/deps 子 Agent/));
-    const stop = within(screen.getByRole("dialog", { name: "deps 子 Agent" })).getByRole("button", { name: "停止" });
+    const stop = within(screen.getByRole("dialog", { name: "deps 子 Agent" })).getByRole("button", { name: "终止代理" });
     expect((stop as HTMLButtonElement).disabled).toBe(true);
     expect(stop.getAttribute("data-tip")).toBe("预览模式");
     expect(host.command).not.toHaveBeenCalled();
@@ -108,10 +111,10 @@ describe("Agents deck", () => {
     const agents = getPreviewDockAgents(true), host = client(), link = links();
     const view = render(deck(agents, { links: link, client: host }));
     fireEvent.click(card(/deps 子 Agent/));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "停止" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "终止代理" }));
     view.rerender(deck(agents, { links: link, client: host, online: false }));
     const confirm = screen.getByRole("alertdialog");
-    const stop = within(confirm).getByRole("button", { name: "停止" }) as HTMLButtonElement;
+    const stop = within(confirm).getByRole("button", { name: "终止代理" }) as HTMLButtonElement;
     expect(stop.disabled).toBe(true);
     expect(stop.getAttribute("data-tip")).toBe("未连接");
     view.rerender(deck(agents, { links: link, client: host, viewingLive: false }));
@@ -210,7 +213,7 @@ describe("Agents deck", () => {
     expect(within(inspector).getAllByText("Recorded stage").length).toBeGreaterThan(0);
     expect(within(inspector).queryByText("Future stage")).toBeNull();
     expect(within(inspector).getByText("100")).toBeTruthy();
-    expect((within(inspector).getByRole("button", { name: "停止" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(inspector).getByRole("button", { name: "终止代理" }) as HTMLButtonElement).disabled).toBe(true);
     expect(document.querySelector(".ad-metrics strong")?.textContent).toBe("200");
     expect(host.command).not.toHaveBeenCalled();
     fireEvent.keyDown(slider, { key: "End" });

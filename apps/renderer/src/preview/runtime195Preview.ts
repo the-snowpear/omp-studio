@@ -11,6 +11,8 @@ import type {
 
 const MINUTE = 60_000;
 
+export const PREVIEW_HANDOFF_PATH = "~/.omp/agent/sessions/workbench/artifacts/brief.json";
+
 export function previewSessionCapabilities(threadId: string | undefined): SessionEnabledCapabilities | undefined {
   if (threadId === "t2") return { browser: { active: true, pageCount: 2, mode: "managed" } };
   return {

@@ -54,6 +54,8 @@ export interface ModelAuthProvider {
   credentials: Array<{ id: number; label: string; type: "api_key" | "oauth" }>;
   loginBehavior?: "add-account" | "replace";
   credentialProvider?: string;
+  /** Native resolution winner, without credential values or environment names. */
+  credentialSource?: "runtime" | "config" | "oauth" | "api_key" | "env";
   loginVariant?: ModelAuthLoginVariant["id"];
   priority?: number;
   authStatus?: "active" | "plan-not-enabled" | "ineligible" | "login-disabled" | "quota-exhausted" | "unauthenticated";
@@ -121,6 +123,7 @@ export interface ModelRosterEntry extends RuntimeModelChoice {
   tools?: boolean;
   input?: readonly ("text" | "image" | "audio")[];
   supportsComputerUse?: boolean;
+  supportsDoses?: boolean;
   hostedImage?: boolean;
   maxContextWindow?: number;
   imageCountBudget?: number;
@@ -142,6 +145,8 @@ export type RuntimeModelPricingStatus = "known" | "fixed" | "free" | "included" 
 /** A cursor is opaque and is bound to one frozen Runtime/session/registry generation. */
 export interface ModelAvailableReadInput {
   sessionId: string;
+  /** Opening a model view asks the native registry to revalidate in the background. */
+  revalidate?: boolean;
   cursor?: string;
   providers?: string[];
   limit?: number;
@@ -188,7 +193,34 @@ export interface ModelAntigravityReadiness {
   source?: "managed" | "override";
   error?: string;
 }
+/** AgentSession retains one dose recipe, bound to the model id even while a different model is selected. */
+export interface ModelDoseState {
+  sessionId: string;
+  selector: string | null;
+  supportsDoses: boolean;
+  presets: Readonly<Record<string, string>>;
+  saved?: { modelId: string; recipe: string; active: boolean };
+}
+
+/** Markdown with models/exclude/at frontmatter, not a systemPromptTemplates binding. */
+export interface ModelInstructionKey { scope: "user" | "project"; name: string }
+export interface ModelInstructionEntry extends ModelInstructionKey {
+  state: "matched" | "unmatched" | "shadowed" | "inactive" | "invalid";
+  at?: string;
+  diagnostic?: string;
+}
+export interface ModelInstructionList {
+  selector: string | null;
+  directories: Record<ModelInstructionKey["scope"], string>;
+  files: ModelInstructionEntry[];
+}
+export interface ModelInstructionFile extends ModelInstructionKey { version: string; content: string }
+export interface ModelInstructionSaved extends ModelInstructionKey { version: string; saved: true }
+
 export interface ModelServicesQueryInputMap {
+  "models.doses.get": { sessionId: string };
+  "models.instructions.list": { sessionId: string; selector?: string };
+  "models.instructions.read": { sessionId: string } & ModelInstructionKey;
   "models.antigravity.readiness": { sessionId: string };
   "models.available.read": ModelAvailableReadInput;
   "models.available.release": ModelAvailableReleaseInput;
@@ -199,6 +231,9 @@ export interface ModelServicesQueryInputMap {
   "models.auth.deviceCode.read": { sessionId: string; providerId: string; attemptId: string };
 }
 export interface ModelServicesQueryResultMap {
+  "models.doses.get": ModelDoseState;
+  "models.instructions.list": ModelInstructionList;
+  "models.instructions.read": ModelInstructionFile;
   "models.antigravity.readiness": ModelAntigravityReadiness;
   "models.available.read": ModelAvailablePage;
   "models.available.release": { released: boolean };
@@ -209,6 +244,10 @@ export interface ModelServicesQueryResultMap {
   "models.auth.deviceCode.read": ModelAuthDeviceCodeResult;
 }
 export interface ModelServicesCommandInputMap {
+  /** A null recipe clears the session override, including a suspended recipe. */
+  "models.doses.set": { sessionId: string; selector: string | null; recipe: string | null };
+  /** A null version creates a new file without replacing an existing one. */
+  "models.instructions.write": { sessionId: string; version: string | null; content: string } & ModelInstructionKey;
   "models.available.refresh": { sessionId: string; provisioning?: true };
   "models.systemTemplates.binding.set": { sessionId: string; version: string; pattern: string; previousPattern?: string; file: string | null };
   "models.systemTemplates.file.write": { sessionId: string; pattern: string; version: string; content: string };
@@ -221,6 +260,8 @@ export interface ModelServicesCommandInputMap {
   "models.accounts.resetPolicy.set": { sessionId: string; key: AccountResetPolicyKey; mode: AccountResetPolicy["mode"] };
 }
 export interface ModelServicesCommandResultMap {
+  "models.doses.set": ModelDoseState;
+  "models.instructions.write": ModelInstructionSaved;
   "models.available.refresh": ModelAvailableRefreshResult;
   "models.systemTemplates.binding.set": ModelSystemTemplatesList;
   "models.systemTemplates.file.write": ModelSystemTemplateWriteResult;
@@ -238,8 +279,8 @@ export type ModelServicesOperation = {
   [K in keyof ModelServicesCommandInputMap]: { kind: K } & ModelServicesCommandInputMap[K]
 }[keyof ModelServicesCommandInputMap];
 
-export const MODEL_SERVICES_QUERY_KINDS = ["models.available.read", "models.available.release", "models.antigravity.readiness", "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read", "models.auth.providers.read", "models.auth.deviceCode.read"] as const satisfies readonly (keyof ModelServicesQueryInputMap)[];
-export const MODEL_SERVICES_COMMAND_KINDS = ["models.available.refresh", "models.systemTemplates.binding.set", "models.systemTemplates.file.write", "models.auth.login", "models.auth.cancel", "models.auth.key.set", "models.auth.key.remove", "models.auth.unpause", "models.provider.roster.refresh", "models.accounts.resetPolicy.set"] as const satisfies readonly (keyof ModelServicesCommandInputMap)[];
+export const MODEL_SERVICES_QUERY_KINDS = ["models.available.read", "models.available.release", "models.antigravity.readiness", "models.doses.get", "models.instructions.list", "models.instructions.read", "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read", "models.auth.providers.read", "models.auth.deviceCode.read"] as const satisfies readonly (keyof ModelServicesQueryInputMap)[];
+export const MODEL_SERVICES_COMMAND_KINDS = ["models.available.refresh", "models.doses.set", "models.instructions.write", "models.systemTemplates.binding.set", "models.systemTemplates.file.write", "models.auth.login", "models.auth.cancel", "models.auth.key.set", "models.auth.key.remove", "models.auth.unpause", "models.provider.roster.refresh", "models.accounts.resetPolicy.set"] as const satisfies readonly (keyof ModelServicesCommandInputMap)[];
 export function isModelServicesQueryKind(kind: string): kind is keyof ModelServicesQueryInputMap {
   return (MODEL_SERVICES_QUERY_KINDS as readonly string[]).includes(kind);
 }

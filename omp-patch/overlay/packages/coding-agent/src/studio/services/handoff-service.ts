@@ -1,4 +1,4 @@
-import { localHandoff } from "../../session/compaction/local-handoff";
+import { localHandoff, saveLocalHandoff } from "../../session/compaction/local-handoff";
 import { runtimeText } from "../locale";
 import { StudioDomainError } from "../domain-error";
 import type { AgentSession } from "../../session/agent-session";
@@ -42,6 +42,18 @@ export class StudioHandoffService {
 			source: "local" as const,
 			brief: [brief, customInstructions?.trim()].filter(Boolean).join("\n\n"),
 		};
+	}
+
+	/** Native save-only handoff snapshots the branch, not the editable new-session draft. */
+	async saveLocal(): Promise<{ savedPath: string }> {
+		const manager = this.session.sessionManager;
+		const savedPath = await saveLocalHandoff(manager.getBranchView(), manager.getCwd(), manager);
+		if (!savedPath)
+			throw new StudioHandoffError(
+				"COMMAND_BLOCKED",
+				runtimeText("没有可交接的任务。", "No recorded task to hand off."),
+			);
+		return { savedPath };
 	}
 
 	async commitLocal(brief: string) {

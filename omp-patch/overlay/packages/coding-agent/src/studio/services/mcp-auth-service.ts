@@ -1,7 +1,7 @@
 import { runtimeText } from "../locale";
 import { getMCPConfigPath, sanitizeText } from "@oh-my-pi/pi-utils";
 import { loadAllMCPConfigs } from "../../mcp/config";
-import { setServerDisabled, setServerForceEnabled, updateMCPServer } from "../../mcp/config-writer";
+import { setMcpServerEnabled, updateMCPServer } from "../../mcp/config-writer";
 import {
 	mcpOAuthCredentialIdsForServerUrl,
 	removeManagedMcpOAuthCredential,
@@ -499,8 +499,7 @@ export class StudioMcpAuthService {
 		if (manager?.getBuiltinDrops?.().has(name)) {
 			const cwd = this.session.sessionManager.getCwd();
 			const file = getMCPConfigPath("user", cwd);
-			await setServerDisabled(file, name, false);
-			await setServerForceEnabled(file, name, true);
+			await setMcpServerEnabled({ userPath: file, name, enabled: true });
 			const { configs, sources } = await loadAllMCPConfigs(cwd, {
 				extensionRoots: this.session.effectiveExtensionRoots,
 				enableProjectConfig: cfgMcpEnableProjectConfig.get(this.session.settings),

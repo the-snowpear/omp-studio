@@ -157,6 +157,7 @@ export function MediaPage({
         >
           <LiveAudioPane
             remote={remote}
+            nativeAvailable={capabilities?.capabilities.some(row => row.id === "live.audio.prepare" && row.version >= 2 && row.grade !== "unavailable") === true}
             webrtcAvailable={capabilities?.capabilities.some(row => row.id === "live.webrtc.connect" && row.grade !== "unavailable") === true}
             client={client}
             sessionId={sessionId}

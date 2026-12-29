@@ -119,6 +119,10 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
       </AppSelect>
       {provider ? <span className="model-native-status">
         <span className={`chip xs ${provider.authenticated ? "green" : "gray"}`}>{provider.authenticated ? tr("凭据已配置", "Credential configured") : tr("未配置凭据", "No credential")}</span>
+        {provider.credentialSource && <span className="small muted">{tr("来源：", "Source: ")}{({
+          runtime: tr("运行时覆盖", "Runtime override"), config: "models.yml", oauth: "OAuth",
+          api_key: tr("已保存的 API 密钥", "Saved API key"), env: tr("环境变量", "Environment"),
+        })[provider.credentialSource]}</span>}
         {provider.paused ? <span className="chip xs amber"><Icon name="pause" extra="sm" />{tr("已暂停", "Paused")}</span> : null}
       </span> : <span className="small muted">{tr("状态未知", "Status unknown")}</span>}
       {!openCode ? <button className="btn small outline" disabled={!auth.canLogin || !provider?.available || provider.authStatus === "login-disabled" || !!auth.busyProvider || busy} onClick={() => void login()}><Icon name="key" extra="sm" />{tr("原生登录", "Native sign-in")}</button> : null}

@@ -178,6 +178,87 @@ it("real OAuth Pin uses credential identity, disables writes while streaming, an
   await waitFor(() => expect(client.command).toHaveBeenCalledWith("session.accounts.unpin", { sessionId: "s", provider: "anthropic" }));
 });
 
+it.each(["redeemed", "refused", "unknown", "lost"])("confirms the exact credit and only reads to reconcile %s", async state => {
+  const snapshot = getPreviewAccountStatus(false);
+  const account = snapshot.accounts[0]!;
+  const creditId = account.resets.credits[0]!.creditId;
+  const status = { ...snapshot, accounts: [account] };
+  const commands: Record<string, unknown> = {};
+  const command = vi.fn(async (name: string, _input: unknown) => {
+    const requestId = String(Object.keys(commands).length);
+    if (name === "accounts.reset.redeem") {
+      commands[requestId] = state === "lost" ? { status: "outcome_unknown", reason: "disconnected" }
+        : { status: "completed", result: { result: { state, code: state === "refused" ? "offer_changed" : "reset" } } };
+    } else commands[requestId] = { status: "completed", result: { result: status } };
+    return { requestId };
+  });
+  const client = { command, getState: () => ({ commands }), subscribe: () => () => {} } as unknown as StudioClient;
+  const capabilities = { capabilities: ["accounts.status", "accounts.status.details", "accounts.reset.redeem"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><AccountStatusPane standalone sessionId="s" capabilities={capabilities} client={client} /></I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: "使用此券" }));
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(command).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "使用此券" }));
+  view.rerender(page("en"));
+  const dialog = screen.getByRole("dialog", { name: "Confirm saved reset" });
+  expect(dialog.textContent).toContain("anthropic · mira@studio.dev");
+  expect(dialog.textContent).toContain("Credential #1");
+  expect(dialog.textContent).toContain("#00000001");
+  view.rerender(page("zh"));
+  const spend = screen.getByRole("button", { name: "确认消耗一张" });
+  fireEvent.click(spend); fireEvent.click(spend);
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(3));
+  expect(command.mock.calls[1]).toEqual(["accounts.reset.redeem", { sessionId: "s", provider: "anthropic", credentialId: 1, creditId, confirmed: true }]);
+  expect(command.mock.calls[2]).toEqual(["accounts.status.details", { refresh: true }]);
+  expect(await screen.findByText(state === "redeemed" ? /已使用一张/ : state === "refused" ? /账户或券已变化/ : /不要重复提交/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "刷新额度" }));
+  await waitFor(() => expect(command).toHaveBeenCalledTimes(4));
+  expect(command.mock.calls[3]).toEqual(["accounts.status.details", { refresh: true }]);
+});
+
+it("keeps reset preview local and localizes the same confirmation, overages, provenance and shared windows", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><AccountStatusPane client={client} standalone /></PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: "使用此券" }));
+  expect(screen.getByText("125.0%")).toBeTruthy();
+  expect(screen.getByText(/剩余 -2.5 kWh/)).toBeTruthy();
+  view.rerender(page("en"));
+  expect(screen.getByText(/Environment · NEURALWATT_API_KEY/)).toBeTruthy();
+  expect(screen.getByText("Rolling 5-hour window")).toBeTruthy();
+  expect(screen.getByText(/Metered this month/)).toBeTruthy();
+  expect(screen.getByRole("dialog").textContent).toContain("Saved session reset");
+  view.rerender(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "确认消耗一张" }));
+  expect(await screen.findByText(/已使用一张/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "刷新额度" }));
+  expect(screen.queryByRole("button", { name: "使用此券" })).toBeNull();
+  expect(client.command).not.toHaveBeenCalled();
+  expect(client.query).not.toHaveBeenCalled();
+});
+
+it("preserves negative USD as debt, reports native provenance and keeps legacy reset peers read-only", async () => {
+  const snapshot = getPreviewAccountStatus(false);
+  const status = { ...snapshot, currentSource: { provider: "neuralwatt", description: "env (over local store)" },
+    accounts: [{ ...snapshot.accounts[0]!, limits: [{ id: "neuralwatt:credits", label: "API credits", status: "exhausted", amount: { unit: "usd", remaining: -1.25 } }] }] };
+  const command = vi.fn(async () => ({ requestId: "read" }));
+  const client = { command, getState: () => ({ commands: { read: { status: "completed", result: { result: status } } } }), subscribe: () => () => {} } as unknown as StudioClient;
+  const capabilities = { capabilities: ["accounts.status", "accounts.status.details"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><AccountStatusPane standalone sessionId="s" capabilities={capabilities} client={client} /></I18nProvider>;
+  const view = render(page("zh"));
+  expect(await screen.findByText(/欠费.*1.25/)).toBeTruthy();
+  expect(screen.getByText(/env \(over local store\)/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "使用此券" })).toBeNull();
+  view.rerender(page("en"));
+  expect(screen.getByText(/Debt.*1.25/)).toBeTruthy();
+  expect(screen.getByText(/Saved resets are read-only/)).toBeTruthy();
+  view.rerender(page("zh"));
+  expect(screen.getByText(/欠费.*1.25/)).toBeTruthy();
+  expect(command).toHaveBeenCalledOnce();
+});
+
 it("old runtimes are not sent account commands", async () => {
   const client = { command: vi.fn() } as unknown as StudioClient;
   render(

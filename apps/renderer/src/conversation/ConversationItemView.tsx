@@ -22,7 +22,7 @@ import type { SubagentHubTarget } from "./subagentMeta";
 import type { ThinkView } from "./tools/registry";
 import type { TurnFileChange } from "./turnChanges";
 import { TurnDiffCard } from "./TurnDiffCard";
-import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
+import { compactMethodName, compactPresentation, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import { SubmissionAction, SubmissionProgress } from "../composer/SubmissionProgress";
 import { AssistantArrival, UserArrival } from "./messageMotion";
@@ -519,15 +519,14 @@ function renderAssistantSegments(
         const text = process.text.trim();
         if (text.length > 0 && items.some((item) => item.kind === "tool")) flushChain(false);
         if (showThinking && (text.length > 0 || process.omittedFields?.length)) {
-          if (pendingThink?.omittedFields || process.omittedFields) flushThink();
-          pendingThink =
-            pendingThink === undefined
-              ? { key: process.key, text, ...(process.omittedFields && { omittedFields: process.omittedFields }), ...(process.truncated === true ? { truncated: true } : {}) }
-              : {
-                  key: pendingThink.key,
-                  text: `${pendingThink.text}\n\n${text}`,
-                  ...(pendingThink.truncated === true || process.truncated === true ? { truncated: true } : {}),
-                };
+          if (pendingThink?.omittedFields || process.omittedFields || pendingThink?.titles !== process.titles) flushThink();
+          pendingThink = {
+            key: pendingThink?.key ?? process.key,
+            text: pendingThink ? `${pendingThink.text}${process.titles ? "\n" : "\n\n"}${text}` : text,
+            ...(process.titles && { titles: true }),
+            ...(process.omittedFields && { omittedFields: process.omittedFields }),
+            ...(pendingThink?.truncated || process.truncated ? { truncated: true } : {}),
+          };
         }
       } else if (process.type === "batch" && process.tools.length > 0) {
         const round = roundCount;
@@ -781,10 +780,10 @@ function CompactionRule({ item }: { item: Extract<TimelineRow, { type: "compacti
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [open, setOpen] = useState(false);
-  const label = [compactRuleLabel(item, zh), item.nativeMethod, item.cold && (zh ? "冷启动" : "Cold")].filter(Boolean).join(" · ");
+  const label = compactPresentation(item, zh);
   const summary = (item.summary.trim() || item.shortSummary?.trim() || "");
   const foldable = compactSummaryFoldable(item, zh);
-  const showBody = summary.length > 0 && (foldable ? open : summary !== label);
+  const showBody = summary.length > 0 && foldable && open;
   return (
     <div className="ev" data-item-id={item.itemId}>
       {foldable ? (
@@ -1046,7 +1045,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       <div className="ev" data-item-id="compacting">
         <div className="compact-rule is-pending" role="status" aria-live="polite">
           <span className="spinner" aria-hidden="true" />
-          <span>{resolvedLanguage === "zh" ? "压缩中" : "Compacting"}</span>
+          <span>{[resolvedLanguage === "zh" ? "压缩中" : "Compacting", compactMethodName(row.action, resolvedLanguage === "zh")].filter(Boolean).join(" · ")}</span>
         </div>
       </div>
     );

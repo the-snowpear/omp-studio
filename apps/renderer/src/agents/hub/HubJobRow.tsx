@@ -60,6 +60,9 @@ export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewin
 
     const contract = contractFor(zh);
     const job = row.job;
+    const cancelHint = !preview && !viewingLive ? contract.historicalWrite
+      : !preview && missingCap(capabilities, "job.cancel") ? contract.cancel
+      : job.source === "extension" && job.agentId ? contract.cancelWarning : undefined;
     const open = selectedJobId === job.id;
     const toggle = () => setSelectedJobId(open ? null : job.id);
     const percent = job.completionPercent === undefined ? undefined : Math.max(0, Math.min(100, Math.round(job.completionPercent)));
@@ -159,7 +162,7 @@ export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewin
           </div>
           <div className="hjob-side">
             <WorkspaceStatus state={job.status} />
-            {job.status === "running" &&
+            {(job.status === "running" || job.status === "queued") &&
             (!agent || job.ownerId === agent.id) ? (
               <button
                 className="btn small outline hjob-cancel"
@@ -172,13 +175,8 @@ export function HubJobRow({ selectedJobId, setSelectedJobId, zh, preview, viewin
                   !client ||
                   missingCap(capabilities, "job.cancel")
                 }
-                data-tip={
-                  !viewingLive
-                    ? contract.historicalWrite
-                    : missingCap(capabilities, "job.cancel")
-                      ? contract.cancel
-                      : undefined
-                }
+                data-tip={cancelHint}
+                aria-description={cancelHint}
                 onClick={(event) => {
                   event.stopPropagation();
                   cancelJob(job);

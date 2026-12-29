@@ -1,5 +1,4 @@
 import { isWorkbenchViewKind } from "./generated/contracts/runtime-views";
-import { parseWrappedYear } from "../wrapped/offer";
 import { runtimeText } from "./locale";
 
 export * from "./generated/contracts/runtime-views";
@@ -28,26 +27,6 @@ export function checkRewindOptions(operation: Record<string, unknown>): void {
 }
 
 export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
-	if (operation.kind === "stats.wrapped.read" || operation.kind === "stats.wrapped.gif") {
-		if (typeof operation.sessionId !== "string" || !operation.sessionId) throw Error("Missing Wrapped session");
-		if (operation.kind === "stats.wrapped.read") {
-			if (
-				operation.year !== undefined &&
-				(typeof operation.year !== "string" || parseWrappedYear(operation.year) === undefined)
-			)
-				throw Error(runtimeText("请输入四位年份。", "Enter a four-digit year."));
-		} else if (
-			typeof operation.deckId !== "string" ||
-			!Array.isArray(operation.ids) ||
-			operation.ids.length === 0 ||
-			!operation.ids.every(id => typeof id === "string") ||
-			!Number.isSafeInteger(operation.offset) ||
-			Number(operation.offset) < 0
-		) {
-			throw Error(runtimeText("无效的回顾卡片或下载位置。", "Invalid Wrapped selection or download offset."));
-		}
-		return;
-	}
 	if (operation.kind === "shell.view.read" || operation.kind === "shell.view.release") {
 		if (
 			typeof operation.sessionId !== "string" ||

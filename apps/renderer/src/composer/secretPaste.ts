@@ -1,6 +1,7 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { fileToPromptImage } from "./ingest";
 import { flattenRichText } from "./richText";
+import type { SecretsChannel } from "./useSecretsChannel";
 import type { RichPaste } from "./richPaste";
 import type { PromptImage } from "./types";
 
@@ -16,6 +17,20 @@ export async function pasteNeedsSecrets(text: string, rich: RichPaste | null, cu
   });
   if (custom) return containsSecret(custom);
   return hasPastedSecrets(text) || !!rich?.parts.some(part => hasPastedSecrets(part.kind === "text" ? part.text : part.alt));
+}
+
+/** The Runtime counts UTF-16 units, not encoded upload bytes. */
+export const PASTE_DETECTION_LIMIT = 128 * 1024;
+
+/** Scan the complete paste rather than splitting credentials at upload boundaries. */
+export async function protectLargePaste(text: string, localHit: boolean, channel: SecretsChannel | undefined) {
+  if (channel && text.length <= PASTE_DETECTION_LIMIT) {
+    const result = await channel.client.query("secrets.detectPaste", { sessionId: channel.sessionId, text });
+    if (result.detected) return { safe: result.richText, sessionId: channel.sessionId };
+  }
+  // Detection disabled, unavailable or over the limit: a known secret must not
+  // become an ordinary file (or a raw fallback in the persisted draft).
+  if (localHit) throw new Error("Paste protection unavailable");
 }
 
 /** Scan text in place so media and nested paste boundaries keep their order. */

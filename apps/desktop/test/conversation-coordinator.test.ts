@@ -16,7 +16,7 @@ function message(id: string): ConversationSubmission {
 }
 
 function fixture(options: { streaming?: boolean; pending?: boolean; foreign?: boolean; ready?: Promise<void>; fail?: boolean; ask?: boolean; reply?: Promise<void>; turnVersion?: number;
-  branch?: () => string; worktree?: boolean; warning?: boolean; checkout?: Promise<void>; failOpen?: boolean; lostRegistration?: boolean } = {}) {
+  branch?: () => string; worktree?: boolean; warning?: boolean; checkout?: Promise<void>; failOpen?: boolean; lostRegistration?: boolean; journal?: DeliveryJournal } = {}) {
   const calls: Array<{ name: string; input: unknown }> = [];
   const base = contractFixtures.bootstrap;
   const snapshot = { ...base.snapshot!, sessionId, isStreaming: options.streaming ?? false, isCompacting: false };
@@ -53,9 +53,10 @@ function fixture(options: { streaming?: boolean; pending?: boolean; foreign?: bo
           } });
           await options.reply;
         }
+        if (commandName === "core.steer" && options.reply) await options.reply;
         if (commandName === "worktrees.session.create") await options.checkout;
         const refused = options.fail && !options.reply && commandName === "turn.submit";
-        const fail = options.fail && options.reply && commandName === "turn.submit" || options.failOpen && commandName === "workspace.open"
+        const fail = options.fail && options.reply && (commandName === "turn.submit" || commandName === "core.steer") || options.failOpen && commandName === "workspace.open"
           || options.lostRegistration && commandName === "worktrees.session.create";
         if (fail || refused) { options.fail = false; options.failOpen = false; }
         if (!fail && commandName === "workspace.open") selected = (input as { workspaceId: WorkspaceId }).workspaceId;
@@ -78,7 +79,7 @@ function fixture(options: { streaming?: boolean; pending?: boolean; foreign?: bo
       },
     });
     return transport;
-  });
+  }, options.journal);
   function reached(id: string, phase: OutboxEntry["phase"], stage?: NonNullable<OutboxEntry["launch"]>["state"]["phase"]) {
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { off(); reject(new Error(JSON.stringify({ calls, entries: coordinator.list() }))); }, 2000);
@@ -384,6 +385,85 @@ test("a late delivery from a resident after the private submission context close
   assert.equal((await coordinator.admit(owner, { ...message("late"), retry: true })).itemId, "authority");
   assert.equal(calls.filter(call => call.name === "turn.submit").length, 1);
 });
+
+test("steers bypass a waiting next turn, keep native order and only settle against their own user rows", async t => {
+  const { coordinator, owner, reached, calls } = fixture({ streaming: true, pending: true });
+  t.after(() => coordinator.close());
+  const next = { workspaceId, sessionId, id: "next", prompt: { text: "later" }, preferences: {} };
+  await coordinator.admit(owner, next);
+  await reached(next.id, "queued");
+  const steer = { ...next, id: "direct", steer: true as const, prompt: { text: "now", richText: ["now"] } };
+  await coordinator.admit(owner, steer);
+  await reached(steer.id, "unknown");
+  await coordinator.admit(owner, steer);
+  await coordinator.admit(owner, { ...steer, id: "second" });
+  await reached("second", "unknown");
+  expectQueued();
+  assert.deepEqual(calls, ["direct", "second"].map(clientSubmissionId => ({
+    name: "core.steer", input: { ...steer.prompt, clientSubmissionId },
+  })));
+  coordinator.confirm({ workspaceId, sessionId, clientSubmissionId: "second", itemId: "second-row" });
+  assert.equal((await coordinator.reconcile(steer.id)).steering, "admitted");
+  coordinator.confirm({ workspaceId, sessionId, clientSubmissionId: steer.id, itemId: "steered-row" });
+  assert.equal((await coordinator.reconcile(steer.id)).itemId, "steered-row");
+  expectQueued();
+  function expectQueued() {
+    assert.equal(coordinator.list().find(entry => entry.id === next.id)?.phase, "queued");
+  }
+});
+
+test("a removed native steer stays removed across restart without blocking the next steer or replaying its body", async t => {
+  const profile = await mkdtemp(join(tmpdir(), "omp-outbox-removed-"));
+  const first = fixture({ streaming: true, pending: true, journal: await DeliveryJournal.open(profile) });
+  let reopened: ConversationCoordinator | undefined;
+  t.after(async () => {
+    await first.coordinator.close();
+    await reopened?.close();
+    await rm(profile, { recursive: true, force: true });
+  });
+  const input = { workspaceId, sessionId, id: "removed", steer: true, prompt: { text: "same" }, preferences: {} } as const;
+  const target = { workspaceId, sessionId, clientSubmissionId: input.id };
+  await first.coordinator.admit(first.owner, input);
+  await first.reached(input.id, "unknown");
+  await first.coordinator.confirmRemoval({ ...target, workspaceId: "another project" });
+  await first.coordinator.confirmRemoval({ ...target, sessionId: "another session" });
+  assert.equal(first.coordinator.list()[0]?.phase, "unknown");
+  await first.coordinator.confirmRemoval(target);
+  assert.equal(first.coordinator.list()[0]?.phase, "removed");
+  await first.coordinator.close();
+
+  const next = fixture({ streaming: true, journal: await DeliveryJournal.open(profile) });
+  reopened = next.coordinator;
+  assert.equal(reopened.list()[0]?.phase, "removed");
+  assert.equal((await reopened.admit(next.owner, { ...input, retry: true })).phase, "removed");
+  await reopened.admit(next.owner, { ...input, id: "next" });
+  await next.reached("next", "submitted");
+  assert.deepEqual(next.calls, [{ name: "core.steer", input: { text: "same", clientSubmissionId: "next" } }]);
+});
+
+for (const fail of [false, true]) {
+  test(`native removal wins over a late ${fail ? "failed" : "pending"} steering receipt without dropping the next job`, async t => {
+    let release!: () => void;
+    const reply = new Promise<void>(resolve => { release = resolve; });
+    const { coordinator, owner, reached, calls } = fixture({ streaming: true, pending: true, reply, fail });
+    t.after(async () => { release(); await coordinator.close(); });
+    const input = { workspaceId, sessionId, id: "first", steer: true, prompt: { text: "same" }, preferences: {} } as const;
+    await coordinator.admit(owner, input);
+    await reached(input.id, "dispatching");
+    await coordinator.admit(owner, { ...input, id: "second" });
+    const target = { workspaceId, sessionId, clientSubmissionId: input.id };
+    await coordinator.confirmRemoval(target);
+    release();
+    await reached("second", "unknown");
+    assert.equal(calls.length, 2);
+    coordinator.confirm({ ...target, itemId: "late-row" });
+    assert.equal((await coordinator.reconcile(input.id)).phase, "removed");
+    const second = { ...target, clientSubmissionId: "second" };
+    coordinator.confirm({ ...second, itemId: "written" });
+    await coordinator.confirmRemoval(second);
+    assert.equal((await coordinator.reconcile("second")).phase, "submitted");
+  });
+}
 
 for (const trigger of ["approval", "queued"] as const) {
   test("a " + trigger + " steer remains tied to its own user row while streaming", async t => {

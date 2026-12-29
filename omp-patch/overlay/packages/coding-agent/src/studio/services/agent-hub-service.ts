@@ -28,6 +28,10 @@ import type { AgentKind, AgentRef, RegistryEvent } from "../../registry/agent-re
 import type { AgentSession } from "../../session/agent-session";
 import { type AgentSessionHandle, isAgentViewSession, isLocalAgentSession } from "../../session/agent-session-handle";
 import { extractSessionInit } from "../../session/session-manager";
+import { USER_INTERRUPT_LABEL } from "../../session/messages";
+import type { TodoPhase } from "../../tools/details/todo";
+import { agentRunOf } from "../../async/job-control";
+import { taskSummary } from "../../ui/overlays/pickers/agent-hub-model";
 import { SUBAGENT_COMMANDS } from "../../slash-commands/subagent-commands";
 import { cfgTaskCrossInstance, cfgTaskPeerMessaging, taskEffortCeiling } from "../../task/settings";
 import type { TaskStepState } from "../../task/task-details";
@@ -92,7 +96,33 @@ export interface StudioAgentUsage {
 	contextWindow?: number;
 }
 
+/** Keep roster snapshots bounded; notes and tool details stay in the owning session. */
+export function projectTodoPlan(phases: readonly TodoPhase[] | undefined) {
+	if (!phases?.length) return undefined;
+	const rows = [];
+	let remaining = 64;
+	let truncated = false;
+	for (const phase of phases) {
+		if (remaining === 0 || rows.length === 32) {
+			truncated = true;
+			break;
+		}
+		const tasks = phase.tasks.slice(0, remaining).map(({ content, status }) => {
+			if (content.length > 512) truncated = true;
+			return { content: content.slice(0, 512), status };
+		});
+		if (phase.name.length > 160 || tasks.length < phase.tasks.length) truncated = true;
+		rows.push({ name: phase.name.slice(0, 160), tasks });
+		remaining -= tasks.length;
+	}
+	return { phases: rows, truncated };
+}
+
 export interface StudioAgentSnapshot {
+	taskSummary?: string;
+	queued?: boolean;
+	canSwitchModel?: boolean;
+	todoPlan?: ReturnType<typeof projectTodoPlan>;
 	source?: "native" | "extension";
 	extensionId?: string;
 	extensionName?: string;
@@ -306,6 +336,8 @@ export interface StudioAgentHubServiceOptions {
 	/** Native prompt-group state and completion-probe estimate of an agent's task job. */
 	taskProgressFor?: (agentId: string) =>
 		| {
+				queued?: boolean;
+				taskSummary?: string;
 				taskSteps?: TaskStepState;
 				stage?: string;
 				completionPercent?: number;
@@ -320,6 +352,7 @@ export interface StudioAgentHubServiceOptions {
 
 interface StudioTerminalRecord extends Pick<
 	StudioAgentSnapshot,
+	| "taskSummary"
 	| "memoryDisabled"
 	| "effectiveMaxEffort"
 	| "peerMessagingEnabled"
@@ -851,6 +884,36 @@ export class StudioAgentHubService {
 		};
 	}
 
+	/** Stop only the current turn. Unlike a kill, never release the registration or cancel its job. */
+	async stop(args: {
+		agentId: string;
+		expectedGeneration: number;
+		callerAgentId: string;
+	}): Promise<{ stopped: true }> {
+		const entry = this.#requireLiveEntry(args.agentId, "stop");
+		const { ref, snapshot } = entry;
+		if (snapshot.generation !== args.expectedGeneration)
+			throw new StudioAgentHubError(
+				"AGENT_GENERATION_CONFLICT",
+				runtimeText("代理已变更，请刷新。", "Agent changed. Refresh first."),
+				snapshot,
+			);
+		this.#assertScope(args.callerAgentId, args.agentId, entry);
+		if (
+			ref.kind !== "sub" ||
+			ref.history?.readOnly ||
+			ref.runsElsewhere ||
+			!ref.session ||
+			(ref.status !== "running" && !(ref.status === "idle" && snapshot.queued))
+		)
+			throw new StudioAgentHubError(
+				"READ_ONLY_TARGET",
+				runtimeText("此代理没有可单独停止的回合。", "This agent has no independently stoppable turn."),
+			);
+		await ref.session.abort({ reason: USER_INTERRUPT_LABEL });
+		return { stopped: true };
+	}
+
 	async kill(args: {
 		agentId: string;
 		expectedGeneration: number;
@@ -877,10 +940,14 @@ export class StudioAgentHubService {
 		this.#assertScope(args.callerAgentId, args.agentId, entry);
 		// Studio confirms kill in the Agent Hub dialog. Do not emit a second
 		// InteractionDeck gate — the command should settle immediately.
+		const manager = this.#session?.asyncJobManager;
+		// Only jobs that run this registration belong to the kill. A pool batch or a
+		// Vibe follow-up can name the same agent without owning its lifetime.
+		const runs = manager?.getRunningJobs().filter(job => agentRunOf(job) === ref.id) ?? [];
 		const live = this.#livePort(ref);
 		if (live && ref.status === "running") {
 			try {
-				await live.abort({ reason: "killed from Studio agent hub" });
+				await live.abort({ reason: USER_INTERRUPT_LABEL });
 			} catch (error) {
 				this.#diagnose("abort", error);
 				throw new StudioAgentHubError("LIFECYCLE_ERROR", `Agent "${args.agentId}" could not be aborted`);
@@ -899,6 +966,16 @@ export class StudioAgentHubService {
 				`Agent "${args.agentId}" changed before the kill could settle`,
 				this.#resolveEntry(args.agentId)?.snapshot,
 			);
+		}
+		for (const job of runs) {
+			// Worker managers materialize a fresh proxy on every getJob call.
+			const current = manager?.getJob(job.id);
+			if (
+				current?.status === "running" &&
+				current.generation === job.generation &&
+				current.startTime === job.startTime
+			)
+				manager?.cancel(job.id, { ownerId: job.ownerId });
 		}
 		this.#rememberTerminal(args.agentId, this.#terminalRecord(ref, "aborted", entry.snapshot.generation));
 		this.#emit(args.agentId);
@@ -1111,6 +1188,9 @@ export class StudioAgentHubService {
 			ref.kind === "sub" && view?.sessionManager?.getBranch
 				? extractSessionInit(view.sessionManager.getBranch())
 				: undefined;
+		const progress = this.#taskProgressFor?.(agentId);
+		const task = progress?.taskSummary ?? init?.task ?? ref.activity;
+		const todoPlan = ref.kind === "sub" ? projectTodoPlan(view?.getTodoPhases?.()) : undefined;
 		const context = init?.context ?? history?.sharedContext;
 		const servers = init?.mcpServers ?? history?.mcpServers;
 		const skills = init?.skills ?? history?.skills;
@@ -1146,7 +1226,15 @@ export class StudioAgentHubService {
 			unreadCount: this.#irc.unreadCount(agentId),
 			activeJobIds: this.#activeJobIdsFor(agentId),
 			...this.#policies(ref),
-			...this.#taskProgressFor?.(agentId),
+			...progress,
+			...(task ? { taskSummary: taskSummary(task.slice(0, 4096)).slice(0, 1024) } : {}),
+			...(todoPlan ? { todoPlan } : {}),
+			canSwitchModel:
+				!!view &&
+				ref.kind === "sub" &&
+				!ref.runsElsewhere &&
+				!history?.readOnly &&
+				(ref.status === "running" || progress?.queued === true),
 			...(usage !== undefined
 				? {
 						usage: {
@@ -1248,6 +1336,7 @@ export class StudioAgentHubService {
 			kind: terminal.kind,
 			displayName: terminal.displayName,
 			status: terminal.status,
+			...(terminal.taskSummary ? { taskSummary: terminal.taskSummary } : {}),
 			...(terminal.taskSteps === undefined ? {} : { taskSteps: terminal.taskSteps }),
 			...(terminal.startedAt !== undefined ? { startedAt: terminal.startedAt } : {}),
 			updatedAt: terminal.updatedAt,
@@ -1276,9 +1365,12 @@ export class StudioAgentHubService {
 
 	#terminalRecord(ref: AgentRef, status: "aborted" | "released", generation: number): StudioTerminalRecord {
 		const history = ref.history;
-		const taskSteps = this.#taskProgressFor?.(ref.id)?.taskSteps;
+		const progress = this.#taskProgressFor?.(ref.id);
+		const taskSteps = progress?.taskSteps;
+		const task = progress?.taskSummary ?? ref.activity;
 		return {
 			agentId: ref.id,
+			...(task ? { taskSummary: taskSummary(task.slice(0, 4096)).slice(0, 1024) } : {}),
 			displayName: ref.displayName,
 			...this.#source(ref, true),
 			sharedContext: history?.sharedContext,

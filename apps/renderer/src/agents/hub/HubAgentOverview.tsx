@@ -19,6 +19,58 @@ interface HubAgentOverviewProps {
   models?: ReactNode;
 }
 
+export function HubTodoPlan({ plan, zh }: { plan: HubAgent["todoPlan"]; zh: boolean }) {
+  if (!plan?.phases.length) return null;
+  const tasks = plan.phases.flatMap(phase => phase.tasks);
+  const doneCount = tasks.filter(task => task.status === "completed").length;
+  const pct = tasks.length > 0 ? Math.round((doneCount / tasks.length) * 100) : 0;
+  const status = zh ? { pending: "待办", in_progress: "进行中", completed: "已完成", abandoned: "已放弃" }
+    : { pending: "Pending", in_progress: "In progress", completed: "Completed", abandoned: "Abandoned" };
+  return (
+    <details className="hub-todos">
+      <summary data-marker="none">
+        <Icon name="view-list" extra="sm" />
+        <span className="hub-todos-title">{zh ? "待办进度" : "Todo progress"}</span>
+        <span className="hub-todos-meter" aria-hidden="true">
+          <i style={{ inlineSize: `${pct}%` }} />
+        </span>
+        <span className="hub-todos-count">
+          {doneCount}/{tasks.length}
+          {plan.truncated ? (zh ? "（部分）" : " (partial)") : ""}
+        </span>
+        <Icon name="chevron-r" extra="sm" />
+      </summary>
+      <div className="hub-todos-body">
+        {plan.phases.map((phase, index) => {
+          const phaseDone = phase.tasks.filter(task => task.status === "completed").length;
+          return (
+            <section className="hub-todos-phase" key={index}>
+              <header className="hub-todos-phase-head">
+                <strong>{phase.name}</strong>
+                <span>{phaseDone}/{phase.tasks.length}</span>
+              </header>
+              <ul className="hub-todos-list">
+                {phase.tasks.map((task, i) => (
+                  <li className="hub-todos-item" key={i} data-status={task.status}>
+                    <span className="hub-todos-mark" aria-hidden="true">
+                      {task.status === "completed" ? <Icon name="check" extra="xs" />
+                        : task.status === "in_progress" ? <Icon name="zap" extra="xs" />
+                          : task.status === "abandoned" ? <Icon name="x" extra="xs" />
+                            : <i className="hub-todos-ring" />}
+                    </span>
+                    <span className="hub-todos-text">{task.content}</span>
+                    <span className="hub-todos-status" data-status={task.status}>{status[task.status]}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
 const TASK_CLAMP = 220;
 
 function nowLine(agent: HubAgent, zh: boolean): { icon: IconName; text: ReactNode } {
@@ -35,6 +87,8 @@ function nowLine(agent: HubAgent, zh: boolean): { icon: IconName; text: ReactNod
       ),
     };
   }
+  if (agent.queued) return { icon: "clock", text: zh ? "排队中" : "Queued" };
+  if (agent.assignment && agent.assignment !== agent.task) return { icon, text: agent.assignment };
   if (agent.lastIntent) return { icon, text: agent.lastIntent };
   if (agent.status === "running" && agent.task !== "—") return { icon, text: agent.task };
   if (tone === "waiting") return { icon, text: zh ? "等待输入" : "Waiting for input" };
@@ -125,10 +179,11 @@ export function HubAgentOverview({ zh, agent, roster, now, select, onOpenMain, o
               </span>
             ) : null}
             {agent.stage ? <span className="hub-dossier-stage" title={agent.stage}>{agent.stage}</span> : null}
-            {progress !== undefined ? <span className="hub-dossier-pct">{Math.round(progress)}%</span> : null}
+            {progress !== undefined ? <span className="hub-dossier-pct" data-tip={zh ? "代理估计的完成度" : "Agent’s completion estimate"}>{Math.round(progress)}%</span> : null}
           </div>
         ) : null}
         {steps}
+        <HubTodoPlan plan={agent.todoPlan} zh={zh} />
         {agent.activeJobIds.length ? (
           <div className="hub-dossier-chips">
             {agent.activeJobIds.map((id) => (

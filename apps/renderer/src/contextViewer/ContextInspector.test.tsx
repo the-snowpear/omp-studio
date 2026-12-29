@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { ContextEntrySummary, ContextViewIndex } from "@omp-studio/studio-protocol";
 import { PreviewModeProvider } from "../preview/PreviewContext";
+import { I18nProvider } from "../i18n";
 import { ContextInspector } from "./ContextInspector";
 
 const query = vi.fn();
@@ -82,6 +83,22 @@ afterEach(() => {
 });
 
 describe("ContextInspector", () => {
+  it("keeps the native sample while switching measurement and tool request labels", async () => {
+    query.mockResolvedValueOnce(index({ contextTokensSource: "server", serverContextTokens: 350, server: { webFetch: 2 } }));
+    const inspector = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled={false}><ContextInspector client={client} sessionId="s" opened /></PreviewModeProvider>
+    </I18nProvider>;
+    const view = render(inspector("zh"));
+    await screen.findByText("服务端实测 + 增量估算");
+    expect(screen.getByText(/抓取 2 次/)).toBeTruthy();
+    view.rerender(inspector("en"));
+    expect(screen.getByText("Server report + estimated tail")).toBeTruthy();
+    expect(screen.getByText(/Fetch: 2/)).toBeTruthy();
+    view.rerender(inspector("zh"));
+    expect(screen.getByText(/抓取 2 次/)).toBeTruthy();
+    expect(query.mock.calls.filter(([kind]) => kind === "context.view.open")).toHaveLength(1);
+  });
+
   it("opens a snapshot, previews the first entry and releases on unmount", async () => {
     const view = render(
       <PreviewModeProvider switchEnabled={false}>
@@ -188,6 +205,23 @@ describe("ContextInspector", () => {
     );
     await screen.findByRole("meter", { name: "上下文占用" });
     expect(screen.queryByText("演示")).toBeNull();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("retains the preview category and search when translating source and tool counts", async () => {
+    window.history.replaceState({}, "", "/?preview=1&marks=off");
+    const inspector = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled><ContextInspector client={client} sessionId="s" opened /></PreviewModeProvider>
+    </I18nProvider>;
+    const view = render(inspector("zh"));
+    fireEvent.click(await screen.findByRole("button", { name: /工具输出/ }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "grep" } });
+    view.rerender(inspector("en"));
+    expect(screen.getByText(/Search: 3/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Tool output/i }).getAttribute("aria-pressed")).toBe("true");
+    view.rerender(inspector("zh"));
+    expect(screen.getByText(/搜索 3 次/)).toBeTruthy();
+    expect(screen.getByDisplayValue("grep")).toBeTruthy();
     expect(query).not.toHaveBeenCalled();
   });
 

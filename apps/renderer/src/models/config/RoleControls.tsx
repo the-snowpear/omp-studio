@@ -1,7 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import type { AvailableModelRecord, ModelRoleRecord } from "@omp-studio/client-contract";
+import type { AvailableModelRecord, ModelRoleRecord, ModelRoleStorage } from "@omp-studio/client-contract";
+import type { useSessionModelRoles } from "./useSessionModelRoles";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { ModelPickCaps, ModelPickCopy, ProviderGlyph, ROLE_ICONS, type ModelPickItem, type ModelPickGroup } from "../modelPresentation";
@@ -31,16 +32,40 @@ export function thinkingMenuAnchor(btn: HTMLElement, menu?: HTMLElement | null):
   return { top, left, width };
 }
 
+export function RoleStorageControls({ roles, busy, projectAvailable, onChange }: {
+  roles: ReturnType<typeof useSessionModelRoles>;
+  busy: boolean;
+  projectAvailable: boolean;
+  onChange(storage: ModelRoleStorage): void;
+}) {
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const options = [
+    ["global", t("modelConfig.globalScope"), undefined],
+    ["project", t("modelConfig.projectScope"), projectAvailable ? undefined : t("modelConfig.noWorkspaceTip")],
+    ["session", zh ? "仅此会话" : "Session only", roles.canSwitch ? undefined : roles.unavailable],
+  ] as const;
+  return <span className="seg" role="group" aria-label={t("modelConfig.roleScope")}>
+    {options.map(([id, label, reason]) => <button key={id} type="button"
+      aria-pressed={roles.storage === id} className={roles.storage === id ? "active" : undefined}
+      disabled={busy || roles.disabled || !!roles.pinnedReason || !!reason}
+      data-tip={roles.pinnedReason ?? reason ?? (zh ? "更改存储偏好，不迁移已有角色。" : "Change the storage preference without moving existing roles.")}
+      onClick={() => { if (id !== roles.storage) onChange(id); }}>{label}</button>)}
+  </span>;
+}
+
 export function RoleThinkingSeg({
   role,
   model,
   onChange,
+  sessionOnly = false,
 }: {
   role: ModelRoleRecord;
   model: AvailableModelRecord | undefined;
   onChange: (next: ModelRoleRecord) => void;
+  sessionOnly?: boolean;
 }) {
-  const thinking = roleThinkingUi(role, model);
+  const thinking = roleThinkingUi(role, model, sessionOnly);
   const { t } = useI18n();
   return (
     <>
@@ -55,7 +80,7 @@ export function RoleThinkingSeg({
       ))}
     </span>
     {(role as ModelRoleDraft).thinkingAdjustment ? <small className="mc-thinking-adjustment">{(role as ModelRoleDraft).thinkingAdjustment}</small> : null}
-    {model?.thinkingConfig?.requiresEffort ? <small className="mc-thinking-adjustment">{t("modelAdaptation.required")}</small> : null}
+    {model?.reasoning && !thinking.items.some(item => item.id === "off") ? <small className="mc-thinking-adjustment">{t("modelAdaptation.required")}</small> : null}
     </>
   );
 }

@@ -379,7 +379,7 @@ function MobileThread({ transport, lost, session, thread, keyboard, drafts, onBa
   const usable = status === "ready" && !state?.connection.resyncRequired && runtime?.status === "connected";
   const streaming = state?.entities.snapshot?.isStreaming ?? false;
   const interaction = state?.interaction.pending;
-  const approval = interaction?.kind === "approval" && interaction.approvalType !== "configuration" ? approvalFromInteraction(interaction, zh) : undefined;
+  const approval = interaction?.kind === "approval" && interaction.approvalType !== "configuration" && interaction.approvalType !== "text-tool-calls" ? approvalFromInteraction(interaction, zh) : undefined;
 
   async function send<TName extends CommandName>(name: TName, input: CommandInput<TName>): Promise<boolean> {
     if (!client || status !== "ready" || inFlight.current.has(name)) return false;

@@ -466,6 +466,57 @@ describe("Composer draft persistence through desktop restart", () => {
     expect(h.calls.some(call => call.name === "conversation.submit")).toBe(false);
   });
 
+  it.each(["dismiss", "cancel checkout", "create"])("keeps the selected draft until its worktree paste is ready (%s)", async action => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    const checkout = Promise.withResolvers<void>();
+    h.enableWorktreeStart("off", checkout.promise);
+    const draftId = crypto.randomUUID();
+    const text = "before KEEP after";
+    const book = sessionComposerDraftBook(null, false);
+    const worktree = { mode: "create" as const, base: { kind: "head" as const, expectedOid: "a".repeat(40) }, keepChanges: true };
+    book.set(draftId, snapshotFromText(text), { kind: "new-chat", workspaceId: h.workspaceId, preset: { worktree } });
+    await book.flush();
+    seedDraftWindow(h.workspaceId, draftId, text);
+    const editor = await mountDraft(h);
+    await waitFor(() => expect(editor.textContent).toBe(text));
+    editor.focus();
+    const range = document.createRange();
+    range.setStart(editor.firstChild!, text.indexOf("KEEP"));
+    range.setEnd(editor.firstChild!, text.indexOf(" after"));
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    const source = "line\n".repeat(2000) + "end";
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? source : "" } });
+    await act(async () => { await import("@omp-vendor/secrets-detect"); });
+    const dialog = await screen.findByRole("alertdialog", { name: "Prepare the worktree first?" });
+    expect(editor.textContent).toBe(text);
+    expect(h.calls.some(call => call.name === "session.create")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: action === "dismiss" ? "Cancel" : "Prepare worktree" }));
+    if (action !== "dismiss") {
+      await waitFor(() => expect(h.calls.some(call => call.name === "worktrees.session.create")).toBe(true));
+      expect(editor.textContent).toBe(text);
+      if (action === "cancel checkout") fireEvent.click(within(document.querySelector<HTMLElement>(".worktree-launch-card")!).getByRole("button", { name: "Cancel" }));
+    }
+    await act(async () => checkout.resolve());
+    const imports = () => h.calls.filter(call => call.name === "composer.attachment.import");
+    if (action === "create") {
+      await waitFor(() => expect(editor.textContent).toContain("local://paste.md"));
+      expect(imports()).toMatchObject([{ activeSessionId: "chosen-session-2", input: { sessionId: "chosen-session-2", final: true } }]);
+      expect(atob(imports()[0]!.input.data)).toBe(source);
+      expect(editor.textContent).toBe("before local://paste.md after");
+      expect(book.getRecord(draftId)).toMatchObject({ workspaceId: "isolated", boundSessionId: "chosen-session-2", snapshot: { text: editor.textContent } });
+    } else {
+      await waitFor(() => expect(document.querySelector(".worktree-launch-card")).toBeNull());
+      expect(imports()).toEqual([]);
+      expect(editor.textContent).toBe(text);
+      if (action === "dismiss") expect(document.getSelection()?.toString()).toBe("KEEP");
+      expect(book.getRecord(draftId)).toMatchObject({ workspaceId: h.workspaceId, preset: { worktree }, snapshot: { text } });
+    }
+    expect(editor.querySelector("[data-loading], .cm-chip-paste")).toBeNull();
+    expect(h.calls.some(call => call.name === "conversation.submit")).toBe(false);
+  });
+
   it("retains an early secret-prepared empty session as a new draft and saves preset edits made after binding", async () => {
     setupDomEnv();
     const h = freshDraftHost();

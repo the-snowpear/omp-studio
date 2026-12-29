@@ -20,6 +20,8 @@ import { inspectStudioAntigravity } from "./antigravity-readiness";
 import { StudioCommitService } from "./commit-service";
 import { StudioPromptHistoryService } from "./prompt-history-service";
 import { StudioModelSystemTemplatesService } from "./model-system-templates-service";
+import { executeModelDoses } from "./model-doses-service";
+import { executeModelInstructions } from "./model-instructions-service";
 import { StudioModelAuthService } from "./model-auth-service";
 import { StudioModelRosterService } from "./model-roster-service";
 import type { ModelServicesOperation } from "../model-services-protocol";
@@ -272,6 +274,14 @@ export class StudioWorkbenchService {
 			return this.modelRoster.available(operation);
 		if (operation.kind === "models.antigravity.readiness")
 			return inspectStudioAntigravity(this.session, operation.sessionId);
+		if (operation.kind === "models.doses.get" || operation.kind === "models.doses.set")
+			return executeModelDoses(this.session, operation);
+		if (
+			operation.kind === "models.instructions.list" ||
+			operation.kind === "models.instructions.read" ||
+			operation.kind === "models.instructions.write"
+		)
+			return executeModelInstructions(this.session, operation);
 		if (operation.kind.startsWith("models.systemTemplates."))
 			return this.modelSystemTemplates.execute(
 				operation as Extract<ModelServicesOperation, { kind: `models.systemTemplates.${string}` }>,
@@ -296,7 +306,9 @@ export class StudioWorkbenchService {
 			const hub = this.agentHub;
 			if (!hub) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Subagent commands are unavailable");
 			if (operation.kind === "agent.view.focus") return hub.notifyFocusedAgent(operation.agentId);
-			return hub.invokeCommand({ ...operation, callerAgentId: this.session.getAgentId() ?? "Main" });
+			const callerAgentId = this.session.getAgentId() ?? "Main";
+			if (operation.kind === "agent.stop") return hub.stop({ ...operation, callerAgentId });
+			return hub.invokeCommand({ ...operation, callerAgentId });
 		},
 		secrets: operation => this.secrets.execute(operation),
 		scheduledPrompts: operation => {
@@ -312,6 +324,7 @@ export class StudioWorkbenchService {
 				? this.sampling.get(operation.sessionId)
 				: this.sampling.set(operation.sessionId, operation.parameter, operation.value),
 		sessionAccounts: operation => {
+			if (operation.kind === "accounts.reset.redeem") return this.accounts.redeem(operation);
 			if (operation.kind === "session.accounts.oauth.list") return this.accounts.listOAuth(operation.sessionId);
 			if (operation.kind === "session.accounts.pin")
 				return this.accounts.pin(operation.sessionId, operation.provider, operation.credentialId);
@@ -337,7 +350,7 @@ export class StudioWorkbenchService {
 		maintenance: operation => this.maintenance.execute(operation),
 		processDiagnostics: operation => this.processDiagnostics.execute(operation),
 		archive: operation => this.archive.execute(operation),
-		agentModels: operation => this.agentModels.execute(operation),
+		agentModels: operation => this.agentModels.execute(operation, this.agentHub),
 		sessionRestore: operation => this.sessionRestore.execute(operation),
 		runtimeQueue: operation => this.runtimeQueue.execute(operation),
 		featureSettings: operation => this.featureSettings.execute(operation),

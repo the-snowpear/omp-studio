@@ -1,8 +1,8 @@
 diff --git a/packages/coding-agent/src/async/job-manager.ts b/packages/coding-agent/src/async/job-manager.ts
-index caf9207e0b..29727c88a2 100644
+index 1af482500f..e61f1aa4a8 100644
 --- a/packages/coding-agent/src/async/job-manager.ts
 +++ b/packages/coding-agent/src/async/job-manager.ts
-@@ -120,6 +120,16 @@ export class AsyncJobError extends Error {
+@@ -124,6 +124,16 @@ export class AsyncJobError extends Error {
  
  /** Progress metadata retained for renderers and multimodal completion delivery. */
  export interface AsyncJobDetails extends Record<string, unknown> {
@@ -19,7 +19,7 @@ index caf9207e0b..29727c88a2 100644
  	/** Images recovered from command output, independent of text truncation. */
  	images?: ImageContent[];
  	/** Tool output metadata needed when a completion is delivered or recovered later. */
-@@ -167,6 +177,7 @@ export interface EvictedJob {
+@@ -171,6 +181,7 @@ export interface EvictedJob {
  }
  
  export interface AsyncJob {
@@ -27,7 +27,7 @@ index caf9207e0b..29727c88a2 100644
  	readonly generation: number;
  	origin?: AsyncJobOrigin;
  	holdsRun?: boolean;
-@@ -283,6 +294,8 @@ export interface AsyncJob {
+@@ -293,6 +304,8 @@ export interface AsyncJob {
  export interface AsyncJobProcess {
  	/** Stable PID of a lone external eligible for service adoption, never a pipeline stage. */
  	readonly adoptablePid?: number;
@@ -36,7 +36,7 @@ index caf9207e0b..29727c88a2 100644
  	/** Full command line; the job label is cut to 120 characters. */
  	readonly command: string;
  	/** Directory the command started in. */
-@@ -409,6 +422,7 @@ export interface AsyncJobReapResult {
+@@ -419,6 +432,7 @@ export interface AsyncJobReapResult {
  }
  
  export interface AsyncJobRegisterOptions {
@@ -44,7 +44,7 @@ index caf9207e0b..29727c88a2 100644
  	/** Inherit the executing launcher's live owner on the registry thread, including a concurrent handoff. */
  	parentJob?: Pick<AsyncJob, "id" | "generation">;
  	origin?: AsyncJobOrigin;
-@@ -761,6 +775,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+@@ -773,6 +787,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
  		return Math.max(1, Math.floor(value ?? DEFAULT_MAX_RUNNING_JOBS));
  	}
  
@@ -55,7 +55,7 @@ index caf9207e0b..29727c88a2 100644
  	/** True when the running-job count has reached the configured cap. */
  	get atCapacity(): boolean {
  		return this.availableSlots === 0;
-@@ -843,6 +861,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+@@ -855,6 +873,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
  			generation: this.#nextGeneration++,
  			status: "running",
  			startTime,
@@ -64,10 +64,10 @@ index caf9207e0b..29727c88a2 100644
  			holdsRun: options?.holdsRun,
  			deadlineAt: options?.deadlineAt,
 diff --git a/packages/coding-agent/src/commit/selective/apply.ts b/packages/coding-agent/src/commit/selective/apply.ts
-index 1dcc5002bd..99b7bc9b1a 100644
+index 210fc3a05c..d90f5ee08f 100644
 --- a/packages/coding-agent/src/commit/selective/apply.ts
 +++ b/packages/coding-agent/src/commit/selective/apply.ts
-@@ -1,76 +1,78 @@
+@@ -1,54 +1,38 @@
  /**
 - * Commit a {@link Draft}'s selection in a workspace other agents keep editing.
 - *
@@ -80,7 +80,8 @@ index 1dcc5002bd..99b7bc9b1a 100644
   */
  import * as fs from "node:fs/promises";
  import * as path from "node:path";
- import type { VcsCommitHookSession, VcsGitRepo, VcsReconciledCommit } from "@oh-my-pi/pi-natives";
+-import type { VcsCommitHookSession, VcsGitRepo, VcsReconciledCommit } from "@oh-my-pi/pi-natives";
++import type { VcsCommitHookSession, VcsCommitOptions, VcsGitRepo, VcsReconciledCommit } from "@oh-my-pi/pi-natives";
  import * as vcs from "@oh-my-pi/pi-natives/vcs";
 +import { logger } from "@oh-my-pi/pi-utils";
  import { shortenPath } from "../../utils/render-utils";
@@ -106,7 +107,7 @@ index 1dcc5002bd..99b7bc9b1a 100644
  	body?: string | readonly string[];
 -	/** Issue references appended as `Fixes #N` lines (`123`, `"#123"`, `"owner/repo#123"`). */
  	fixes?: number | string | ReadonlyArray<number | string>;
- 	/** Replace HEAD, the commit the draft was made on, with it plus this selection instead of adding a commit. */
+ 	/** Replace HEAD, the commit the draft was made on, with a new message and any selected changes. */
  	amend?: boolean;
 -	/** Skip the `pre-commit` and `commit-msg` hooks, like `git commit --no-verify`. */
  	noVerify?: boolean;
@@ -116,19 +117,19 @@ index 1dcc5002bd..99b7bc9b1a 100644
  
 -/** Result of {@link commitSelection}. */
  export interface CommitOutcome {
-+	amended?: string;
  	sha: string;
  	subject: string;
--	/** Repo-relative paths the commit changed against `parent` (on amend: everything the amended commit changes). */
+ 	/** Repo-relative paths the commit changed against `parent` (on amend: everything the amended commit changes). */
  	paths: string[];
 -	/**
 -	 * First parent of the commit, `null` for a root commit. Without amend this is the HEAD the commit was
 -	 * placed on, which differs from the draft's HEAD when someone committed meanwhile.
 -	 */
++	/** First parent of the commit, `null` for a root commit. */
  	parent: string | null;
--	/** On amend, the commit that was replaced. */
--	amended?: string;
--	/** Staged content kept in the shared index, or warnings publishing the index. */
+ 	/** On amend, the commit that was replaced. */
+ 	amended?: string;
+@@ -58,21 +42,43 @@ export interface CommitOutcome {
  	indexNotes: string[];
  }
  
@@ -178,51 +179,28 @@ index 1dcc5002bd..99b7bc9b1a 100644
  function shortSha(sha: string | null): string {
  	return sha?.slice(0, 10) ?? "(no commits yet)";
  }
-@@ -100,24 +102,9 @@ async function patchFor(repo: VcsGitRepo, change: SelectedChange, signal?: Abort
+@@ -102,72 +108,162 @@ async function patchFor(repo: VcsGitRepo, change: SelectedChange, signal?: Abort
  	);
  }
  
--/**
-- * Commit the draft's selection on top of the current HEAD; with `allowEmpty`, an empty selection commits HEAD's tree.
-- * @throws when a merge, cherry-pick, revert, rebase, or git am is in progress, or the index has
-- * unresolved conflicts; when nothing is selected and `allowEmpty` is not set;
-- * on `amend` when the branch has no commit yet or HEAD moved since the draft; when HEAD moved onto
-- * changes that conflict with the selection; when a hook fails; when the shared index cannot be prepared;
-- * or when the checkout is colocated with Jujutsu.
-- */
--export async function commitSelection(
--	draft: Draft,
--	request: CommitRequest,
--	context: {
--		hookSession?: VcsCommitHookSession;
--		signal?: AbortSignal;
--	},
--): Promise<CommitOutcome> {
-+function selectedChanges(draft: Draft, allowEmpty = false): SelectedChange[] {
- 	const changes = draft.selection();
--	if (changes.length === 0 && !request.allowEmpty) {
-+	if (changes.length === 0 && !allowEmpty) {
- 		if (draft.paths.length > 0) throw new Error("Nothing selected; use take() first.");
- 		throw new Error(
- 			draft.skipped.length > 0
-@@ -125,39 +112,144 @@ export async function commitSelection(
- 				: `Nothing to commit: ${shortenPath(draft.root)} has no changes against HEAD.`,
- 		);
- 	}
--	const repo = vcs.requireGit(draft.root);
--	await assertNotColocatedJj(draft.root);
--	const operation = await repo.operationKind(context.signal);
--	if (operation === "unmerged-index") {
--		throw new Error("The index has unresolved conflicts; resolve them before using commit().");
--	}
--	if (operation) {
--		throw new Error(
--			`A ${operation === "am" ? "git am" : operation} is in progress; finish or abort it before using commit(). Use plain \`git commit\` for commits within that operation.`,
--		);
--	}
--	const gitDir = repo.info().gitDir;
--	const message = composeMessage(request);
-+	return changes;
++/** Previews require a selection. Only a commit request can explicitly allow an empty one or reword HEAD. */
++function selectedChanges(draft: Draft, request?: CommitRequest): SelectedChange[] {
++	const changes = draft.selection();
++	if (changes.length > 0 || request?.allowEmpty) return changes;
++	if (request?.amend) {
++		if (draft.needsReview) {
++			throw new Error(
++				"Nothing selected, but changes await review; take() what belongs in the amend, or allow an empty selection to change only the message.",
++			);
++		}
++		return changes;
++	}
++	if (draft.paths.length > 0) throw new Error("Nothing selected; use take() first.");
++	throw new Error(
++		draft.skipped.length > 0
++			? `Nothing to commit: only ${draft.skipped.join(", ")} changed (submodule or nested repository), which selective commits skip.`
++			: `Nothing to commit: ${shortenPath(draft.root)} has no changes against HEAD.`,
++	);
 +}
 +
 +async function buildPatches(
@@ -232,28 +210,20 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +	maxBytes?: number,
 +	allowEmpty = false,
 +): Promise<PathPatch[]> {
- 	const patches: PathPatch[] = [];
++	const patches: PathPatch[] = [];
 +	let bytes = 0;
- 	for (const change of changes) {
--		const patch = await patchFor(repo, change, context.signal);
++	for (const change of changes) {
 +		signal?.throwIfAborted();
 +		const patch = await patchFor(repo, change, signal);
 +		bytes += Buffer.byteLength(patch);
 +		if (maxBytes !== undefined && bytes > maxBytes)
 +			throw new Error("Selection is too large to preview; select fewer paths.");
- 		if (patch) patches.push({ path: change.path, patch });
- 	}
--	if (patches.length === 0 && !request.allowEmpty) throw new Error("The selection matches HEAD; nothing to commit.");
--	if (request.amend && draft.head === null) throw new Error("Nothing to amend: the branch has no commits yet.");
--	const joined = vcs.joinPatches(patches.map(entry => entry.patch));
--	const indexPath = path.join(
--		gitDir,
--		`omp-commit-${draft.id}-${Math.floor(Math.random() * 46656).toString(36)}.index`,
--	);
--	let committed: VcsReconciledCommit | undefined;
--	/** HEAD the commit was built on; on amend, the commit it replaced. */
--	let base = draft.head;
-+	if (patches.length === 0 && !allowEmpty) throw new Error("The selection matches HEAD; nothing to commit.");
++		if (patch) patches.push({ path: change.path, patch });
++	}
++	// A selected change that renders no patch is not an intentional message-only amend.
++	if (changes.length > 0 && patches.length === 0 && !allowEmpty) {
++		throw new Error("The selection matches HEAD; nothing to commit.");
++	}
 +	return patches;
 +}
 +
@@ -293,11 +263,8 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +		const repo = vcs.requireGit(draft.root);
 +		indexPath = privateIndexPath(repo, draft);
 +		const paths = changes.map(change => change.path);
-+		if (draft.view().paths.some(file => paths.includes(file.path) && file.workBytes > MAX_PREPARED_BYTES)) {
-+			throw new Error("A selected file is too large to preview; select fewer paths.");
-+		}
 +		await assertPreviewHead(repo, draft.head, signal);
-+		await draft.assertWorktreeUnchanged(paths, signal);
++		await draft.assertWorktreeUnchanged(paths, signal, MAX_PREPARED_BYTES);
 +		const patches = await buildPatches(changes, repo, signal, MAX_PREPARED_BYTES);
 +		const patch = vcs.joinPatches(patches.map(entry => entry.patch));
 +		await seedPrivateIndex(repo, draft.head, indexPath, signal);
@@ -322,20 +289,75 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +	}
 +}
 +
-+/**
+ /**
+- * Commit the draft's selection on top of the current HEAD.
+- * An empty selection keeps HEAD's tree with `allowEmpty`, or with `amend` when no change awaits review.
+- * @throws when a merge, cherry-pick, revert, rebase, or git am is in progress, or the index has
+- * unresolved conflicts; when nothing is selected, except as above;
+- * on `amend` when the branch has no commit yet or HEAD moved since the draft; when HEAD moved onto
+- * changes that conflict with the selection; when a hook fails; when the shared index cannot be prepared;
+- * or when the checkout is colocated with Jujutsu.
 + * The only commit owner. A successful draft is consumed before housekeeping; failures before
 + * commit creation leave it editable. The command arbiter, not this module, replays receipts.
-+ */
-+export async function commitSelection(
-+	draft: Draft,
-+	request: CommitRequest,
+  */
+ export async function commitSelection(
+ 	draft: Draft,
+ 	request: CommitRequest,
+-	context: {
+-		hookSession?: VcsCommitHookSession;
+-		signal?: AbortSignal;
+-	},
 +	context: CommitContext,
-+): Promise<CommitOutcome> {
-+	const message = composeMessage(request);
+ ): Promise<CommitOutcome> {
+-	const changes = draft.selection();
+-	const emptyAmend = request.amend === true && changes.length === 0;
+-	if (emptyAmend && !request.allowEmpty && draft.needsReview) {
+-		throw new Error(
+-			"Nothing selected, but changes await review; take() what belongs in the amend, or allow an empty selection to change only the message.",
+-		);
+-	}
+-	const allowsNoPatch = emptyAmend || request.allowEmpty;
+-	if (changes.length === 0 && !allowsNoPatch) {
+-		if (draft.paths.length > 0) throw new Error("Nothing selected; use take() first.");
+-		throw new Error(
+-			draft.skipped.length > 0
+-				? `Nothing to commit: only ${draft.skipped.join(", ")} changed (submodule or nested repository), which selective commits skip.`
+-				: `Nothing to commit: ${shortenPath(draft.root)} has no changes against HEAD.`,
+-		);
+-	}
+-	const repo = vcs.requireGit(draft.root);
+-	await assertNotColocatedJj(draft.root);
+-	const operation = await repo.operationKind(context.signal);
+-	if (operation === "unmerged-index") {
+-		throw new Error("The index has unresolved conflicts; resolve them before using commit().");
+-	}
+-	if (operation) {
+-		throw new Error(
+-			`A ${operation === "am" ? "git am" : operation} is in progress; finish or abort it before using commit(). Use plain \`git commit\` for commits within that operation.`,
+-		);
+-	}
+-	const gitDir = repo.info().gitDir;
+ 	const message = composeMessage(request);
+-	const patches: PathPatch[] = [];
+-	for (const change of changes) {
+-		const patch = await patchFor(repo, change, context.signal);
+-		if (patch) patches.push({ path: change.path, patch });
+-	}
+-	if (patches.length === 0 && !allowsNoPatch) throw new Error("The selection matches HEAD; nothing to commit.");
+-	if (request.amend && draft.head === null) throw new Error("Nothing to amend: the branch has no commits yet.");
+-	const joined = vcs.joinPatches(patches.map(entry => entry.patch));
+-	const indexPath = path.join(
+-		gitDir,
+-		`omp-commit-${draft.id}-${Math.floor(Math.random() * 46656).toString(36)}.index`,
+-	);
+-	let committed: VcsReconciledCommit | undefined;
+-	/** HEAD the commit was built on; on amend, the commit it replaced. */
+-	let base = draft.head;
 +	const unlock = draft.acquire();
 +	let indexPath: string | undefined;
  	try {
-+		const changes = selectedChanges(draft, request.allowEmpty);
++		const prepared = context.prepared;
++		const changes = prepared ? [] : selectedChanges(draft, request);
 +		const repo = vcs.requireGit(draft.root);
 +		await assertNotColocatedJj(draft.root);
 +		const operation = await repo.operationKind(context.signal);
@@ -345,7 +367,6 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +			throw new Error(
 +				`A ${operation === "am" ? "git am" : operation} is in progress; finish or abort it before using commit(). Use plain \`git commit\` for commits within that operation.`,
 +			);
-+		const prepared = context.prepared;
 +		if (prepared) {
 +			draft.assertRevision(prepared.revision);
 +			if (prepared.draftId !== draft.id || prepared.head !== draft.head)
@@ -362,7 +383,8 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +		const joined = prepared?.patch ?? vcs.joinPatches(patches.map(entry => entry.patch));
 +		indexPath = privateIndexPath(repo, draft);
 +		let committed: VcsReconciledCommit | undefined;
-+		let parent = draft.head;
++		/** HEAD the commit was built on; on amend, the commit it replaced. */
++		let base = draft.head;
  		for (let attempt = 1; committed === undefined; attempt++) {
  			context.signal?.throwIfAborted();
 +			context.assertCurrent?.();
@@ -374,7 +396,7 @@ index 1dcc5002bd..99b7bc9b1a 100644
  			if (request.amend && head !== draft.head) {
  				throw new Error(
  					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)} since the draft; build a new draft to amend ${shortSha(head)}.`,
-@@ -168,9 +260,7 @@ export async function commitSelection(
+@@ -178,9 +274,7 @@ export async function commitSelection(
  					"allowEmpty needs an existing HEAD; make the branch's first commit with plain `git commit`.",
  				);
  			}
@@ -385,7 +407,7 @@ index 1dcc5002bd..99b7bc9b1a 100644
  			try {
  				if (patches.length > 0) await repo.applyPatch(joined, { cached: true, indexPath }, context.signal);
  			} catch (error) {
-@@ -183,10 +273,18 @@ export async function commitSelection(
+@@ -193,10 +287,18 @@ export async function commitSelection(
  					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which changed ${blocked.join(", ") || "selected paths"}; build a new draft.`,
  				);
  			}
@@ -397,19 +419,18 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +			context.signal?.throwIfAborted();
 +			context.assertCurrent?.();
  			try {
- 				const commitOptions = {
+-				const commitOptions = {
++				const commitOptions: VcsCommitOptions = {
  					indexPath,
  					expectedHead: head ?? undefined,
 +					...(prepared ? { expectedTree: prepared.tree } : {}),
  					amend: request.amend ?? false,
  					noVerify: request.noVerify ?? false,
  					allowEmpty: request.allowEmpty ?? false,
-@@ -197,26 +295,29 @@ export async function commitSelection(
- 					patches.length > 0
+@@ -208,25 +310,28 @@ export async function commitSelection(
  						? await repo.commitReconciled(message, commitOptions, joined, context.signal)
  						: { sha: await repo.commitCreate(message, commitOptions, context.signal), indexNotes: [] };
--				base = head;
-+				parent = head;
+ 				base = head;
 +				draft.consume();
  			} catch (error) {
 -				if (!(vcs.isVcsError(error) && error.code === "HeadMoved") || attempt >= HEAD_RACE_ATTEMPTS) throw error;
@@ -423,14 +444,14 @@ index 1dcc5002bd..99b7bc9b1a 100644
 +		// A committed draft is already consumed. These reads describe the durable result.
 +		const details = await repo.commitDetails(sha);
 +		const subject = details.message.split("\n", 1)[0];
-+		if (!request.amend) return { sha, subject, paths: selected, parent, indexNotes };
-+		const amended = parent ?? undefined;
-+		parent = details.parents[0] ?? null;
++		if (!request.amend) return { sha, subject, paths: selected, parent: base, indexNotes };
++		// An amended commit keeps the replaced commit's parents and carries its changes along with this selection.
++		const parent = details.parents[0] ?? null;
 +		const paths =
 +			parent === null
 +				? (await repo.lsTree(sha, [])).map(entry => entry.path)
 +				: await repo.changedFiles({ base: parent, head: sha });
-+		return { sha, subject, paths, parent, amended, indexNotes };
++		return { sha, subject, paths, parent, amended: base ?? undefined, messageOnly: patches.length === 0, indexNotes };
  	} finally {
 -		await fs.rm(indexPath, { force: true });
 +		if (indexPath) await removePrivateIndex(indexPath);
@@ -449,13 +470,13 @@ index 1dcc5002bd..99b7bc9b1a 100644
 -		parent === null
 -			? (await repo.lsTree(sha, [])).map(entry => entry.path)
 -			: await repo.changedFiles({ base: parent, head: sha });
--	return { sha, subject, paths, parent, amended: base ?? undefined, indexNotes };
+-	return { sha, subject, paths, parent, amended: base ?? undefined, messageOnly: patches.length === 0, indexNotes };
  }
 diff --git a/packages/coding-agent/src/commit/selective/draft.ts b/packages/coding-agent/src/commit/selective/draft.ts
-index eab501f31c..dbc5ba971f 100644
+index ee9ab7ebb1..eef6c592fe 100644
 --- a/packages/coding-agent/src/commit/selective/draft.ts
 +++ b/packages/coding-agent/src/commit/selective/draft.ts
-@@ -96,7 +96,59 @@ export type SelectedChange =
+@@ -112,7 +112,59 @@ export type SelectedChange =
   * Why a file has no line attribution and is committed whole: binary, non-UTF-8, or oversized
   * content; a symlink on either side; or a mode change with identical content.
   */
@@ -516,7 +537,7 @@ index eab501f31c..dbc5ba971f 100644
  
  /** What to select or deselect: a path (exact, glob, or unique suffix), hunk/unit ids, and/or a regex over change lines. */
  export interface SelectionTarget {
-@@ -116,6 +168,9 @@ interface FileChangeBase {
+@@ -132,6 +184,9 @@ interface FileChangeBase {
  	mode: string | null;
  	/** Line counts of every change op; zero for a whole-file change. */
  	counts: Counts;
@@ -526,12 +547,12 @@ index eab501f31c..dbc5ba971f 100644
  	selected: Set<number>;
  	wholeSelected: boolean;
  	/** Agents with recorded edits of this path. */
-@@ -164,6 +219,78 @@ function decodeText(bytes: Uint8Array): string | undefined {
+@@ -180,6 +235,89 @@ function decodeText(bytes: Uint8Array): string | undefined {
  	}
  }
  
 +interface WorktreeFile {
-+	bytes: Uint8Array | null;
++	bytes: Buffer | null;
 +	mode: string | null;
 +	fingerprint: string;
 +}
@@ -565,29 +586,40 @@ index eab501f31c..dbc5ba971f 100644
 +	}
 +}
 +
-+async function readWorktreeFile(root: string, file: string): Promise<WorktreeFile | "skip"> {
++/** Drafting and confirmation fingerprint the same physical file, before Git maps modes or cleans bytes. */
++async function readWorktreeFile(
++	root: string,
++	file: string,
++	headMode: string | null,
++	reachable: (file: string) => Promise<boolean>,
++	signal?: AbortSignal,
++): Promise<WorktreeFile | "skip"> {
 +	const absolute = await worktreePath(root, file);
-+	let bytes: Uint8Array | null = null;
++	let bytes: Buffer | null = null;
 +	let mode: string | null = null;
-+	try {
-+		const stat = await fs.lstat(absolute);
-+		if (stat.isSymbolicLink()) {
-+			mode = SYMLINK_MODE;
-+			bytes = Buffer.from(await fs.readlink(absolute));
-+		} else if (stat.isDirectory()) {
-+			const repo = vcs.git(absolute);
-+			if (!repo || (await fs.realpath(repo.info().repoRoot)) !== (await fs.realpath(absolute))) return "skip";
-+			mode = "160000";
-+			bytes = Buffer.from((await repo.headSha()) ?? "");
-+		} else if (!stat.isFile()) return "skip";
-+		else {
-+			mode = stat.mode & 0o111 ? "100755" : "100644";
-+			bytes = await fs.readFile(absolute);
++	if (await reachable(file)) {
++		try {
++			const stat = await fs.lstat(absolute);
++			if (headMode === "160000") {
++				if (!stat.isDirectory()) return "skip";
++				const module = vcs.git(absolute);
++				if (!module || (await fs.realpath(module.info().repoRoot)) !== (await fs.realpath(absolute))) return "skip";
++				const sha = await module.headSha(signal);
++				if (!sha) return "skip";
++				mode = "160000";
++				bytes = Buffer.from(sha);
++			} else if (stat.isSymbolicLink()) {
++				mode = SYMLINK_MODE;
++				bytes = await fs.readlink(absolute, { encoding: "buffer" });
++			} else if (stat.isFile()) {
++				mode = stat.mode & 0o111 ? "100755" : "100644";
++				bytes = await fs.readFile(absolute);
++			} else return "skip";
++		} catch (error) {
++			if (!isEnoent(error)) throw error;
++			mode = null;
++			bytes = null;
 +		}
-+	} catch (error) {
-+		if (!isEnoent(error)) throw error;
-+		mode = null;
-+		bytes = null;
 +	}
 +	return { bytes, mode, fingerprint: workFingerprint(mode, bytes) };
 +}
@@ -605,36 +637,98 @@ index eab501f31c..dbc5ba971f 100644
  function actorName(actor: string): string {
  	switch (actor) {
  		case PRE:
-@@ -519,7 +646,7 @@ async function loadFile(
+@@ -577,17 +715,14 @@ async function loadFile(
  	reachable: (file: string) => Promise<boolean>,
  	signal?: AbortSignal,
  ): Promise<FileChange | PendingFile | "skip" | undefined> {
--	const absolute = path.join(root, file);
-+	const absolute = await worktreePath(root, file);
+-	const absolute = path.join(worktree.root, file);
++	const work = await readWorktreeFile(worktree.root, file, head.mode, reachable, signal);
++	if (work === "skip") return "skip";
++	const workBytes = work.bytes;
  	if (head.mode === "160000") {
- 		const stat = await fs.lstat(absolute).catch(error => {
- 			if (!isEnoent(error)) throw error;
-@@ -542,6 +669,8 @@ async function loadFile(
+-		const stat = await fs.lstat(absolute).catch(error => {
+-			if (!isEnoent(error)) throw error;
+-			return undefined;
+-		});
+-		if (!stat?.isDirectory()) return "skip";
+-		const module = vcs.git(absolute);
+-		if (!module || (await fs.realpath(module.info().repoRoot)) !== (await fs.realpath(absolute))) return "skip";
+-		const [before, after] = await Promise.all([repo.resolveRef(`${head.sha}:${file}`), module.headSha()]);
+-		if (!before || !after) return "skip";
++		const after = workBytes?.toString();
++		if (!after) return "skip";
++		const before = await repo.resolveRef(`${head.sha}:${file}`, signal);
++		if (!before) return "skip";
+ 		if (before === after) return undefined;
+ 		return {
+ 			path: file,
+@@ -600,30 +735,17 @@ async function loadFile(
  			wholeSelected: false,
  			editors: [],
  			counts: { added: 0, removed: 0 },
-+			workFingerprint: workFingerprint("160000", Buffer.from(after)),
++			workFingerprint: work.fingerprint,
 +			workBytes: Buffer.byteLength(after),
  		};
  	}
- 	let workBytes: Uint8Array | null = null;
-@@ -570,6 +699,8 @@ async function loadFile(
+-	let workBytes: Uint8Array | null = null;
+-	let mode: string | null = null;
+-	let isLink = false;
+-	if (await reachable(file)) {
+-		try {
+-			const stat = await fs.lstat(absolute);
+-			if (stat.isSymbolicLink()) {
+-				isLink = true;
+-				mode = SYMLINK_MODE;
+-				workBytes = linkTargetGitForm(await fs.readlink(absolute, { encoding: "buffer" }));
+-			} else if (!stat.isFile()) return "skip";
+-			else {
+-				// Git keeps the indexed mode for plain-file symlinks and, with fileMode off, ignores
+-				// executable-bit changes to regular files. The draft uses HEAD as its base index.
+-				if (!worktree.symlinks && head.mode === SYMLINK_MODE) mode = SYMLINK_MODE;
+-				else if (worktree.fileMode) mode = stat.mode & 0o111 ? "100755" : "100644";
+-				else mode = head.mode === "100755" ? "100755" : "100644";
+-				workBytes = await fs.readFile(absolute);
+-			}
+-		} catch (error) {
+-			if (!isEnoent(error)) throw error;
+-		}
++	let mode = work.mode;
++	const isLink = mode === SYMLINK_MODE;
++	if (mode !== null && !isLink) {
++		// Git keeps the indexed mode for plain-file symlinks and, with fileMode off, ignores
++		// executable-bit changes to regular files. The draft uses HEAD as its base index.
++		if (!worktree.symlinks && head.mode === SYMLINK_MODE) mode = SYMLINK_MODE;
++		else if (!worktree.fileMode) mode = head.mode === "100755" ? "100755" : "100644";
+ 	}
+ 	if (head.mode === null && mode === null) return undefined;
+ 	const base = {
+@@ -634,6 +756,8 @@ async function loadFile(
  		wholeSelected: false,
  		editors: [...new Set(records.map(record => record.agent))],
  		counts: { added: 0, removed: 0 },
-+		workFingerprint: workFingerprint(mode, workBytes),
++		workFingerprint: work.fingerprint,
 +		workBytes: workBytes?.byteLength ?? 0,
  	};
  	// Freeze the captured bytes, not a rendered patch: drafts retain only a blob id,
  	// and selected paths render from the object database when the commit is built.
-@@ -622,7 +753,16 @@ async function loadFile(
- 			const snapshotLines = (text: string | null) => toLines(text === null ? null : decoder.decode(cleaned[next++]));
- 			const headText = headBytes === null ? null : decodeText(headBytes);
+@@ -656,10 +780,10 @@ async function loadFile(
+ 	// Symlinks commit as their link target, whole; this also covers a file replaced by a link and back.
+ 	// A link's target stays literal; a regular file, even one standing in for a link, is stored in its git form.
+ 	if (head.mode === SYMLINK_MODE || mode === SYMLINK_MODE) {
+-		const stored =
+-			isLink || workBytes === null
+-				? workBytes
+-				: (await repo.worktreeToGit([{ path: file, data: workBytes }], signal))[0];
++		if (workBytes === null) return whole("symlink", null);
++		const stored = isLink
++			? linkTargetGitForm(workBytes)
++			: (await repo.worktreeToGit([{ path: file, data: workBytes }], signal))[0];
+ 		return whole("symlink", stored);
+ 	}
+ 	// Capped: decodeText rejects anything longer than MAX_TEXT_BYTES, so a larger HEAD blob is never needed whole.
+@@ -682,7 +806,16 @@ async function loadFile(
+ 		async finish(cleaned) {
+ 			const gitForm = workBytes === null ? null : cleaned[0];
  			const workText = gitForm === null ? null : decodeText(gitForm);
 -			if (headText === undefined || workText === undefined) return whole("content", gitForm);
 +			if (headText === undefined || workText === undefined) {
@@ -648,9 +742,9 @@ index eab501f31c..dbc5ba971f 100644
 +				return whole(reason, gitForm);
 +			}
  			if (headText === workText) return head.mode === mode ? undefined : whole("mode", gitForm);
- 			const headLines = toLines(headText);
- 			const workLines = toLines(workText);
-@@ -712,7 +852,7 @@ function formatCounts(counts: Counts): string {
+ 			let writes = snapshots;
+ 			let converted = workBytes === null ? cleaned : cleaned.slice(1);
+@@ -778,7 +911,7 @@ function formatCounts(counts: Counts): string {
  
  /** One agent tree's proposed commit; see the module docs. */
  export class Draft {
@@ -659,7 +753,7 @@ index eab501f31c..dbc5ba971f 100644
  	readonly root: string;
  	/** HEAD commit the draft was computed against; `null` before the first commit. */
  	readonly head: string | null;
-@@ -729,6 +869,9 @@ export class Draft {
+@@ -795,6 +928,9 @@ export class Draft {
  	/** Characters of file text the draft holds (each changed file's HEAD and worktree content); the `commit` prelude budgets its kept drafts by it. */
  	readonly textChars: number;
  	#files: FileChange[];
@@ -669,8 +763,8 @@ index eab501f31c..dbc5ba971f 100644
  
  	constructor(init: DraftInit) {
  		this.root = init.root;
-@@ -751,6 +894,179 @@ export class Draft {
- 		return this.#files.map(file => file.path);
+@@ -822,6 +958,186 @@ export class Draft {
+ 		return this.#files.some(file => !this.journaled || this.#describeFile(file).review.length > 0);
  	}
  
 +	get revision(): number {
@@ -721,12 +815,19 @@ index eab501f31c..dbc5ba971f 100644
 +		this.#consumed = true;
 +	}
 +
-+	async assertWorktreeUnchanged(paths: readonly string[], signal?: AbortSignal): Promise<void> {
++	/** Recheck only selected files without rebuilding line attribution for unrelated paths. */
++	async assertWorktreeUnchanged(paths: readonly string[], signal?: AbortSignal, maxBytes?: number): Promise<void> {
++		const reachable = reachability(this.root);
++		const files = new Map(this.#files.map(file => [file.path, file]));
 +		for (const name of paths) {
 +			signal?.throwIfAborted();
-+			const file = this.#files.find(candidate => candidate.path === name);
-+			const current = await readWorktreeFile(this.root, name);
-+			if (!file || current === "skip" || current.fingerprint !== file.workFingerprint) {
++			const file = files.get(name);
++			if (!file) throw new Error(`No changed path matches "${name}".`);
++			if (maxBytes !== undefined && file.workBytes > maxBytes) {
++				throw new Error("A selected file is too large to preview; select fewer paths.");
++			}
++			const current = await readWorktreeFile(this.root, name, file.headMode, reachable, signal);
++			if (current === "skip" || current.fingerprint !== file.workFingerprint) {
 +				throw new Error(`${name} changed since the draft; prepare and preview again.`);
 +			}
 +		}
@@ -849,7 +950,7 @@ index eab501f31c..dbc5ba971f 100644
  	/** Exact content to commit per path with anything selected. */
  	selection(): SelectedChange[] {
  		const changes: SelectedChange[] = [];
-@@ -798,6 +1114,7 @@ export class Draft {
+@@ -869,6 +1185,7 @@ export class Draft {
  	 * Report unmatched targets. @throws if none match, leaving the selection unchanged.
  	 */
  	only(globs: readonly string[]): string {
@@ -857,7 +958,7 @@ index eab501f31c..dbc5ba971f 100644
  		if (globs.length === 0) throw new Error("Name at least one path or glob to keep.");
  		const keep = new Set<FileChange>();
  		const unmatched: string[] = [];
-@@ -816,11 +1133,13 @@ export class Draft {
+@@ -887,11 +1204,13 @@ export class Draft {
  			file.wholeSelected = false;
  			dropped++;
  		}
@@ -871,7 +972,7 @@ index eab501f31c..dbc5ba971f 100644
  		if (target.path === undefined && target.grep === undefined) {
  			throw new Error("Name a path, units, or grep pattern.");
  		}
-@@ -864,6 +1183,7 @@ export class Draft {
+@@ -935,6 +1254,7 @@ export class Draft {
  		if (pattern && touched === 0 && !plans.some(plan => plan.ops !== "whole")) {
  			throw new Error(`No change line matches /${target.grep}/.`);
  		}
@@ -880,7 +981,7 @@ index eab501f31c..dbc5ba971f 100644
  	}
  
 diff --git a/packages/coding-agent/src/commit/selective/journal.ts b/packages/coding-agent/src/commit/selective/journal.ts
-index 2200b16906..45c9818f8b 100644
+index 814c2573f6..645d77c6ed 100644
 --- a/packages/coding-agent/src/commit/selective/journal.ts
 +++ b/packages/coding-agent/src/commit/selective/journal.ts
 @@ -58,6 +58,8 @@ type StoredDelta = LineDelta | string;
@@ -891,7 +992,7 @@ index 2200b16906..45c9818f8b 100644
 +	turnEntryId?: string;
  	/** Epoch ms when the write landed. */
  	at: number;
- 	/** Tool that wrote (`edit`, `write`, `ast_edit`, `task`, `bash`, `eval`). */
+ 	/** Tool that wrote (`edit`, `write`, `ast_edit`, `lsp`, `task`, `bash`, `eval`). */
 @@ -80,6 +82,7 @@ export interface ChangeRecord extends JournalAgent {
  
  /** Content snapshot passed to {@link ChangeJournal.recordChange}; `null` = file absent. */
@@ -900,7 +1001,7 @@ index 2200b16906..45c9818f8b 100644
  	tool: string;
  	path: string;
  	before: string | null;
-@@ -209,6 +212,7 @@ export class ChangeJournal {
+@@ -217,6 +220,7 @@ export class ChangeJournal {
  				agent: input.agent,
  				parent: input.parent,
  				tool: input.tool,
@@ -909,7 +1010,7 @@ index 2200b16906..45c9818f8b 100644
  			};
  			// The tip returns only once this record is in the file: after a failed or unstored
 diff --git a/packages/coding-agent/src/commit/selective/prelude-definition.ts b/packages/coding-agent/src/commit/selective/prelude-definition.ts
-index 9b2229281d..dc493ba846 100644
+index 43a59bb417..1932335923 100644
 --- a/packages/coding-agent/src/commit/selective/prelude-definition.ts
 +++ b/packages/coding-agent/src/commit/selective/prelude-definition.ts
 @@ -10,7 +10,7 @@ import { resolveOutputMaxColumns } from "../../tools/output-meta";
@@ -920,8 +1021,8 @@ index 9b2229281d..dc493ba846 100644
 +import { type CommitContext, type CommitOutcome, type CommitRequest, commitSelection } from "./apply";
  import { createDraft, type Draft, type ScopeSpec } from "./draft";
  import { ChangeJournal } from "./journal";
- // @ts-expect-error Bun imports this JavaScript source as text instead of evaluating its module shape.
-@@ -56,6 +56,7 @@ export interface DraftContext {
+ import commitJavascript from "./prelude.js" with { type: "text" };
+@@ -55,6 +55,7 @@ export interface DraftContext {
  	artifactsDir: string | null;
  	/** Agent drafting (root of the default scope). */
  	agent: string;
@@ -929,7 +1030,7 @@ index 9b2229281d..dc493ba846 100644
  	signal?: AbortSignal;
  }
  
-@@ -94,6 +95,17 @@ function describeCall(parameters: unknown): string | undefined {
+@@ -93,6 +94,17 @@ function describeCall(parameters: unknown): string | undefined {
  	}
  }
  
@@ -947,7 +1048,7 @@ index 9b2229281d..dc493ba846 100644
  /**
   * Create the `commit` eval prelude: draft the session agent tree's changes from its change
   * journal, adjust the selection, and commit it without touching other agents' work.
-@@ -116,6 +128,7 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+@@ -115,6 +127,7 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
  		cwd,
  		artifactsDir: session.getArtifactsDir?.() ?? null,
  		agent: session.getAgentId?.() ?? MAIN_AGENT_ID,
@@ -955,7 +1056,7 @@ index 9b2229281d..dc493ba846 100644
  		signal,
  	});
  	const lookup = (id: string) => {
-@@ -124,17 +137,31 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+@@ -123,17 +136,35 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
  		return entry;
  	};
  
@@ -970,9 +1071,13 @@ index 9b2229281d..dc493ba846 100644
  		// What the calling cell wrote so far is the agent's work too: journal it before the draft reads the journal.
  		if (params.action === "draft" || params.action === "commit") await syncFileChanges?.();
 +		const owner = context(signal);
-+		const shared = owner.sessionId && hostDrafts ? hostDrafts(owner) : undefined;
++		// Consuming the last draft may retire the session's store before its replacement is ready.
++		const keep = (draft: Draft, scope: ScopeSpec) => {
++			if (owner.sessionId && hostDrafts) hostDrafts(owner).remember(draft, scope);
++			else remember(draft, scope);
++		};
 +		const assertCurrent = () => {
-+			if (session.isDisposed?.() || session.getSessionId?.() !== owner.sessionId) {
++			if (session.isDisposed?.() || (session.getSessionId?.() ?? undefined) !== owner.sessionId) {
 +				throw new Error("Commit draft belongs to an earlier session.");
 +			}
 +		};
@@ -981,17 +1086,17 @@ index 9b2229281d..dc493ba846 100644
  			const draft = await draftFor(context(signal, cwd), params.agents);
 -			remember(draft, params.agents);
 +			assertCurrent();
-+			if (shared) shared.remember(draft, params.agents);
-+			else remember(draft, params.agents);
++			keep(draft, params.agents);
  			return { text: draft.summary(), details: describe(draft) };
  		}
 -		const { draft, scope } = lookup(params.draft);
++		const shared = owner.sessionId && hostDrafts ? hostDrafts(owner) : undefined;
 +		const { draft, scope } = shared?.get(params.draft) ?? lookup(params.draft);
  		switch (params.action) {
  			case "show":
  				return { text: draft.show(params.path), details: undefined };
-@@ -153,7 +180,11 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
- 				return { text: `${message}\n${draft.summary()}`, details: undefined };
+@@ -157,7 +188,11 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+ 				return { text: `${message}\n${summary}`, details: { summary } };
  			}
  			case "commit": {
 -				const outcome = await commitSelection(
@@ -1003,7 +1108,7 @@ index 9b2229281d..dc493ba846 100644
  					draft,
  					{
  						subject: params.subject,
-@@ -169,11 +200,13 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+@@ -173,11 +208,13 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
  							PI_TOOL_CALL_ID: toolCallId,
  						},
  						signal,
@@ -1011,10 +1116,11 @@ index 9b2229281d..dc493ba846 100644
  					},
  				);
  				drafts.delete(draft.id);
- 				const remaining = await draftFor(context(signal, draft.root), scope);
+-				const remaining = await draftFor(context(signal, draft.root), scope);
 -				remember(remaining, scope);
-+				if (shared) shared.remember(remaining, scope);
-+				else remember(remaining, scope);
++				const remaining = await draftFor({ ...owner, cwd: draft.root }, scope);
++				assertCurrent();
++				keep(remaining, scope);
  				const lines = [`[${draft.branch ?? "HEAD"} ${outcome.sha.slice(0, 10)}] ${outcome.subject}`];
  				if (outcome.amended) {
  					lines.push(
@@ -1048,7 +1154,7 @@ index 1a7d38ff3d..26b670636f 100644
  	 * One line on what a command's job does and when it ends, written by the
  	 * cheap model once the job has run a while; `undefined` until then, for a
 diff --git a/packages/coding-agent/src/modes/controllers/command-controller.ts b/packages/coding-agent/src/modes/controllers/command-controller.ts
-index f8b39f92f1..55b64743c3 100644
+index b772dc8c7b..97c9bfb7ab 100644
 --- a/packages/coding-agent/src/modes/controllers/command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/command-controller.ts
 @@ -1,3 +1,4 @@
@@ -1056,7 +1162,7 @@ index f8b39f92f1..55b64743c3 100644
  import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
-@@ -2291,6 +2292,29 @@ export class CommandController {
+@@ -2293,6 +2294,29 @@ export class CommandController {
  	 * Follow-ups queued behind the request wait in `compactionQueuedMessages` and flush once it ends.
  	 */
  	runYieldCompaction(): Promise<void> {
@@ -1087,10 +1193,10 @@ index f8b39f92f1..55b64743c3 100644
  			this.#yieldCompactionWatcher = undefined;
  		});
 diff --git a/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts b/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
-index 97c3b07fb3..50907cc7a9 100644
+index b76ef9b7e8..76f315b900 100644
 --- a/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
-@@ -29,7 +29,7 @@ import {
+@@ -30,7 +30,7 @@ import {
   * `excludeFromContext`) land after the turn without changing what the user would reply to. So does
   * the eval runtime snapshot, which a resumed session appends after its transcript at startup.
   */
@@ -1099,7 +1205,7 @@ index 97c3b07fb3..50907cc7a9 100644
  	const messages = session.messages;
  	for (let i = messages.length - 1; i >= 0; i--) {
  		const message = messages[i];
-@@ -64,7 +64,13 @@ interface Prediction {
+@@ -65,7 +65,13 @@ interface Prediction {
  	rank: number | undefined;
  }
  
@@ -1114,7 +1220,7 @@ index 97c3b07fb3..50907cc7a9 100644
  
  /**
   * Composer predictions: once a turn completes, run an ephemeral side turn on
-@@ -90,6 +96,9 @@ export class ComposerPredictionController {
+@@ -91,6 +97,9 @@ export class ComposerPredictionController {
  		this.#meterProvider = options.meterProvider;
  	}
  
@@ -1124,7 +1230,7 @@ index 97c3b07fb3..50907cc7a9 100644
  	/** The prediction's alternatives for the conversation as it stands now, most likely first, if one is ready. */
  	get choices(): readonly string[] | undefined {
  		const prediction = this.#prediction();
-@@ -102,7 +111,8 @@ export class ComposerPredictionController {
+@@ -103,7 +112,8 @@ export class ComposerPredictionController {
  		this.cancel();
  		if (!cfgComposerPredictions.get(this.#ctx.settings) || this.#ctx.focusedAgentId !== undefined) return;
  		const session = this.#ctx.viewSession;
@@ -1134,23 +1240,17 @@ index 97c3b07fb3..50907cc7a9 100644
  		const branch = session.sessionManager.getBranch();
  		for (let index = branch.length - 1; index >= 0; index--) {
  			const entry = branch[index]!;
-@@ -176,7 +186,13 @@ export class ComposerPredictionController {
- 		// prediction), and a compaction would rewrite the history the prediction reads: skip the
- 		// billed request either way.
- 		const model = session.model;
--		if (!model || session.isStreaming || session.isCompacting || this.#ctx.composer.text()) return;
-+		if (
-+			!model ||
-+			session.isStreaming ||
-+			session.isCompacting ||
+@@ -182,7 +192,7 @@ export class ComposerPredictionController {
+ 			!canCacheTurnEndSideTurn(model) ||
+ 			session.isStreaming ||
+ 			session.isCompacting ||
+-			this.#ctx.composer.text()
 +			(this.#ctx.composer?.text() ?? this.#ctx.editor?.getText() ?? "")
-+		)
-+			return;
+ 		)
+ 			return;
  		const abort = new AbortController();
- 		this.#abort = abort;
- 		const source: PredictionSource = {
 diff --git a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
-index 15804ccc78..1a4b93dd43 100644
+index 64f44c51a2..1ccd4734f7 100644
 --- a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
 @@ -85,7 +85,7 @@ function tanNameFromTitle(title: string): string | undefined {
@@ -1172,7 +1272,7 @@ index 15804ccc78..1a4b93dd43 100644
  	try {
  		// A message output has no sidecar; an orphan `<id>.json` left beside it would
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
-index c609115120..1036f2c118 100644
+index efb57d234a..3bacdf825d 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive-mode.ts
 @@ -1,3 +1,11 @@
@@ -1187,7 +1287,7 @@ index c609115120..1036f2c118 100644
  /**
   * Interactive mode for the coding agent.
   * Handles TUI rendering and user interaction, delegating business logic to AgentSession.
-@@ -188,6 +196,7 @@ import type { LspStartupServerInfo } from "../tools";
+@@ -173,6 +181,7 @@ import type { LspStartupServerInfo } from "../tools";
  import { listPlanFiles, readPlanFile, resolvePlanFilePath } from "../plan-mode/plan-files";
  import { resolveToCwd } from "../tools/path-utils";
  import type { StreamFrameSource } from "../stream/paint-encoder";
@@ -1195,7 +1295,7 @@ index c609115120..1036f2c118 100644
  import { StreamPublisher } from "../stream/publisher";
  import { newRecordingPath, SessionRecorder } from "../stream/recording";
  import { StreamRedactor } from "../stream/redactor";
-@@ -824,6 +833,7 @@ type PlanPreModelState = {
+@@ -798,6 +807,7 @@ type PlanPreModelState = {
  };
  
  export class InteractiveMode implements InteractiveModeContext {
@@ -1203,7 +1303,7 @@ index c609115120..1036f2c118 100644
  	#ownsStartedUi: boolean;
  	#ownsTerminalChrome = false;
  	session: AgentSession;
-@@ -889,6 +899,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -864,6 +874,7 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  	todoExpanded = false;
  	planModeEnabled = false;
@@ -1211,7 +1311,7 @@ index c609115120..1036f2c118 100644
  	goalModeEnabled = false;
  	goalModePaused = false;
  	vibeModeEnabled = false;
-@@ -923,6 +934,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -898,6 +909,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	#loopConditionAbort: AbortController | undefined;
  	#loopAutoSubmitTimer: NodeJS.Timeout | undefined;
  	#pendingLoopIterations = 0;
@@ -1222,7 +1322,7 @@ index c609115120..1036f2c118 100644
  	#todoAutoClearTimer: NodeJS.Timeout | undefined;
  	#todoAutoClearGeneration = 0;
  	readonly #judgmentBatchProgressClearTimers = new Map<string, NodeJS.Timeout>();
-@@ -1519,7 +1534,9 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1509,7 +1524,9 @@ export class InteractiveMode implements InteractiveModeContext {
  	#planReviewAnnotationStateBySubmission = new WeakMap<SubmittedUserInput, string>();
  	readonly lspServers: LspStartupServerInfo[] | undefined = undefined;
  	mcpManager?: MCPManager;
@@ -1231,9 +1331,9 @@ index c609115120..1036f2c118 100644
 +
 +	/** The open Codex reset celebration; one at a time. */
  	#fireworks: OverlayHandle | undefined;
- 	/** Wrapped report load in flight (startup offer or `/wrapped`); aborted on replacement and `stop()`. */
- 	#wrappedLoad: AbortController | undefined;
-@@ -1765,12 +1782,14 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	readonly #btwController: BtwController;
+ 	readonly #tanCommandController: TanCommandController;
+@@ -1750,12 +1767,14 @@ export class InteractiveMode implements InteractiveModeContext {
  	constructor(
  		session: AgentSession,
  		version: string,
@@ -1249,7 +1349,7 @@ index c609115120..1036f2c118 100644
  	) {
  		this.session = session;
  		this.sessionManager = session.sessionManager;
-@@ -1816,6 +1835,9 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1801,6 +1820,9 @@ export class InteractiveMode implements InteractiveModeContext {
  		}
  		this.#eventBus = eventBus;
  		this.#subagentEventBus = subagentEventBus;
@@ -1259,7 +1359,7 @@ index c609115120..1036f2c118 100644
  		if (eventBus) {
  			this.#eventBusUnsubscribers.push(
  				eventBus.on(LSP_STARTUP_EVENT_CHANNEL, data => {
-@@ -2137,6 +2159,28 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2129,6 +2151,28 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.#frame.dictation.set(enabled ? (this.#sttController?.state ?? "idle") : undefined);
  		syncDictation(cfgSttEnabled.get(settings));
  		this.#eventBusUnsubscribers.push(cfgSttEnabled.listen(settings, syncDictation));
@@ -1362,7 +1462,7 @@ index c609115120..1036f2c118 100644
  		const parsed = parseLoopArgs(args);
  		if (typeof parsed === "string") {
  			this.showError(parsed);
-@@ -4859,7 +4941,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -4903,7 +4985,7 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	/** Enter plan mode when `plan.defaultOnStartup` applies (launch and `/new`). */
  	async #applyPlanModeDefault(): Promise<void> {
@@ -1371,7 +1471,7 @@ index c609115120..1036f2c118 100644
  			await this.#enterPlanMode();
  		}
  	}
-@@ -5693,6 +5775,33 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5724,6 +5806,33 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async handlePlanModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
@@ -1405,7 +1505,7 @@ index c609115120..1036f2c118 100644
  		if (this.goalModeEnabled || this.goalModePaused) {
  			this.showWarning("Exit goal mode first.");
  			return false;
-@@ -5769,6 +5878,32 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5800,6 +5909,32 @@ export class InteractiveMode implements InteractiveModeContext {
  	 * context; exiting restores the previous toolset and kills every worker session.
  	 */
  	async handleVibeModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
@@ -1438,7 +1538,7 @@ index c609115120..1036f2c118 100644
  		if (this.vibeModeEnabled) {
  			await this.#exitVibeMode();
  			return false;
-@@ -5941,6 +6076,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5972,6 +6107,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async #enterPreciseMode(options?: { persistModeChange?: boolean }): Promise<void> {
@@ -1449,7 +1549,7 @@ index c609115120..1036f2c118 100644
  		if (this.preciseModeEnabled) return;
  		if (this.planModeEnabled) return this.showWarning("Exit plan mode first.");
  		if (this.vibeModeEnabled) return this.showWarning("Exit vibe mode first.");
-@@ -5953,6 +6092,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5984,6 +6123,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async #exitPreciseMode(options?: { persistModeChange?: boolean }): Promise<void> {
@@ -1460,9 +1560,9 @@ index c609115120..1036f2c118 100644
  		if (!this.preciseModeEnabled) return;
  		this.session.setPreciseModeState(undefined);
  		this.preciseModeEnabled = false;
-@@ -5981,7 +6124,11 @@ export class InteractiveMode implements InteractiveModeContext {
- 			}
- 			nextBudget = parsed;
+@@ -6007,7 +6150,11 @@ export class InteractiveMode implements InteractiveModeContext {
+ 			this.showError(nextBudget.error);
+ 			return;
  		}
 -		await this.session.goalRuntime.onBudgetMutated(nextBudget);
 +		if (this.#modeControl !== undefined) {
@@ -1473,7 +1573,7 @@ index c609115120..1036f2c118 100644
  		this.#resetGoalContinuationSuppression();
  		this.#scheduleGoalContinuation();
  		this.showStatus(nextBudget === undefined ? "Goal budget cleared." : `Goal budget set to ${nextBudget}.`);
-@@ -6034,6 +6181,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6060,6 +6207,10 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	async handleGuidedGoalCommand(rest?: string, input?: ModePromptInput): Promise<boolean> {
  		try {
@@ -1484,7 +1584,7 @@ index c609115120..1036f2c118 100644
  			if (this.#goalCommandBlocked()) return false;
  			if (this.goalModeEnabled) {
  				this.showStatus(GOAL_ALREADY_ACTIVE);
-@@ -6162,8 +6313,13 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6177,8 +6328,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No active goal to pause.");
  			return;
  		}
@@ -1500,7 +1600,7 @@ index c609115120..1036f2c118 100644
  	}
  
  	async #resumeGoalAction(): Promise<void> {
-@@ -6171,7 +6327,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6186,7 +6342,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No paused goal to resume.");
  			return;
  		}
@@ -1513,7 +1613,7 @@ index c609115120..1036f2c118 100644
  		this.showStatus("Goal mode resumed.", feedback.state);
  		this.#scheduleGoalContinuation();
  	}
-@@ -6188,8 +6348,13 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6203,8 +6363,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			{ kind: "user" },
  		);
  		if (!confirmed) return;
@@ -1529,7 +1629,7 @@ index c609115120..1036f2c118 100644
  	}
  
  	/** Enter through the same goal activation path as `/goal set`, then start its first turn. */
-@@ -6206,16 +6371,24 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6221,16 +6386,24 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async #startGoalFromObjective(objective: string, input?: ModePromptInput): Promise<boolean> {
@@ -1559,7 +1659,7 @@ index c609115120..1036f2c118 100644
  		this.#resetGoalContinuationSuppression();
  		this.#updateGoalModeStatus();
  		if (!this.session.isStreaming) return this.#submitViaWaiter(objective, input);
-@@ -6764,6 +6937,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6774,6 +6947,10 @@ export class InteractiveMode implements InteractiveModeContext {
  		this.cancelGoalContinuation();
  		clearInterval(this.#jobsSheetTimer);
  		this.#jobsSheetTimer = undefined;
@@ -1570,7 +1670,7 @@ index c609115120..1036f2c118 100644
  		this.#sttController?.dispose();
  		this.#sttController = undefined;
  		this.#extensionUiController.disposeSessionSwitchSubscription();
-@@ -7075,7 +7252,8 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -7085,7 +7262,8 @@ export class InteractiveMode implements InteractiveModeContext {
  		await this.shutdown({ cancellable: false });
  	}
  
@@ -1581,18 +1681,18 @@ index c609115120..1036f2c118 100644
  	}
  
 diff --git a/packages/coding-agent/src/modes/rpc/rpc-mode.ts b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
-index a6b10c527e..029d125730 100644
+index 572ad2e35f..02398e7e81 100644
 --- a/packages/coding-agent/src/modes/rpc/rpc-mode.ts
 +++ b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
-@@ -81,6 +81,7 @@ import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins
- import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
- import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpers/logout";
+@@ -87,6 +87,7 @@ import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpe
  import { cfgSttEnabled } from "../../stt/settings";
+ import { isDictationAvailable } from "../../stt/stt-controller";
+ import { canTurnThinkingOff } from "../../thinking/levels";
 +import type { ToolUiFactory } from "../../tools/context";
  import { defaultLoadModeForToolName } from "../../tools/essential-tools";
  import type { EventBus } from "../../utils/event-bus";
  import { selectRpcEntries } from "./rpc-compat";
-@@ -1702,9 +1703,9 @@ export function registerRpcPersistenceSurface(
+@@ -1741,9 +1742,9 @@ export function registerRpcPersistenceSurface(
  
  /** Startup options for {@link runRpcMode}. */
  export interface RpcModeOptions {
@@ -1606,10 +1706,10 @@ index a6b10c527e..029d125730 100644
  	subagentEventBus?: EventBus;
  	input?: ReadableStream<Uint8Array>;
 diff --git a/packages/coding-agent/src/modes/settings.ts b/packages/coding-agent/src/modes/settings.ts
-index 2ecfbb0543..6f31250be2 100644
+index 482ba4911c..14f6bffd05 100644
 --- a/packages/coding-agent/src/modes/settings.ts
 +++ b/packages/coding-agent/src/modes/settings.ts
-@@ -1600,7 +1600,8 @@ export const cfgSpellingAutocomplete = register({
+@@ -1624,7 +1624,8 @@ export const cfgSpellingAutocomplete = register({
  export const cfgComposerPredictions = register({
  	id: "composer.predictions",
  	type: "boolean",
@@ -1620,7 +1720,7 @@ index 2ecfbb0543..6f31250be2 100644
  		tab: "interaction",
  		group: "Input",
 diff --git a/packages/coding-agent/src/modes/types.ts b/packages/coding-agent/src/modes/types.ts
-index 244809b25c..1da3ad9459 100644
+index c9d997a119..3ac1c647f1 100644
 --- a/packages/coding-agent/src/modes/types.ts
 +++ b/packages/coding-agent/src/modes/types.ts
 @@ -88,6 +88,8 @@ import type { ExecRun } from "../ui/transcript/exec-run";
@@ -1869,7 +1969,7 @@ index 8599e222c9..38f35bfaa9 100644
  	}
  }
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
-index f41b3ee1e9..6676c43685 100644
+index b9631eda15..5275a02004 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 @@ -1,3 +1,4 @@
@@ -1885,7 +1985,7 @@ index f41b3ee1e9..6676c43685 100644
  	readonly generation: number;
  	readonly origin?: AsyncJob["origin"];
  	readonly holdsRun?: boolean;
-@@ -93,13 +95,34 @@ export interface JobFeedSource {
+@@ -94,13 +96,34 @@ export interface JobFeedSource {
  
  /** What changed in a worker-registered job's process and widget inputs. */
  export interface JobFeedDelta {
@@ -1920,7 +2020,7 @@ index f41b3ee1e9..6676c43685 100644
  	readonly process?: { readonly command: string; readonly cwd: string; readonly adoptablePid?: number };
  	/** Present when the job offers widget inputs; their brief at registration. */
  	readonly brief?: JobWidgetBrief;
-@@ -114,6 +137,7 @@ export interface WireOutputSet {
+@@ -115,6 +138,7 @@ export interface WireOutputSet {
  
  /** Registration options as they cross: live inputs replaced by {@link WireJobFeed}. */
  export interface WireRegisterOptions {
@@ -1929,7 +2029,7 @@ index f41b3ee1e9..6676c43685 100644
  	readonly origin?: AsyncJob["origin"];
  	readonly holdsRun?: boolean;
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-remote.ts b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
-index 6ce062707c..df0771caf0 100644
+index 1705bfc974..7db52bbc51 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-remote.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
 @@ -39,6 +39,7 @@ import type { AgentRegistryApi } from "../../registry/agent-registry";
@@ -1993,7 +2093,7 @@ index 6ce062707c..df0771caf0 100644
  	readonly holdsRun?: boolean;
  	readonly deadlineAt?: number;
  	readonly quietEligible?: boolean;
-@@ -144,6 +166,7 @@ export class RemoteAsyncJob implements AsyncJob {
+@@ -145,6 +167,7 @@ export class RemoteAsyncJob implements AsyncJob {
  		this.startTime = wire.startTime;
  		this.generation = wire.generation;
  		this.origin = wire.origin;
@@ -2001,8 +2101,8 @@ index 6ce062707c..df0771caf0 100644
  		this.holdsRun = wire.holdsRun;
  		this.deadlineAt = wire.deadlineAt;
  		this.quietEligible = wire.quietEligible;
-@@ -365,6 +388,7 @@ export class RemoteAsyncJobManager
- 			intent: options?.intent,
+@@ -368,6 +391,7 @@ export class RemoteAsyncJobManager
+ 			toolCallId: options?.toolCallId,
  			feed: feed?.wire(),
  			origin: options?.origin,
 +			extension: options?.extension,
@@ -2010,7 +2110,7 @@ index 6ce062707c..df0771caf0 100644
  			deadlineAt: options?.deadlineAt,
  			quietEligible: options?.quietEligible,
 diff --git a/packages/coding-agent/src/thread/services/async-jobs.ts b/packages/coding-agent/src/thread/services/async-jobs.ts
-index 1b84909e24..c9a2328e88 100644
+index 1baa41f56e..286b41b7ce 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs.ts
 @@ -1,3 +1,5 @@
@@ -2142,7 +2242,7 @@ index 1b84909e24..c9a2328e88 100644
  		holdsRun: job.holdsRun,
  		deadlineAt: job.deadlineAt,
  		quietEligible: job.quietEligible,
-@@ -194,6 +263,7 @@ function mainRegisterOptions(options: WireRegisterOptions | undefined, feed: Job
+@@ -195,6 +264,7 @@ function mainRegisterOptions(options: WireRegisterOptions | undefined, feed: Job
  	const result: AsyncJobRegisterOptions = {
  		parentJob: options?.parentJob,
  		origin: options?.origin,
@@ -2151,10 +2251,19 @@ index 1b84909e24..c9a2328e88 100644
  		deadlineAt: options?.deadlineAt,
  		quietEligible: options?.quietEligible,
 diff --git a/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx b/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
-index 9fb6773f1b..7370ab045a 100644
+index 3acf6847ec..e490b476d3 100644
 --- a/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
 +++ b/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
-@@ -69,7 +69,13 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
+@@ -4,7 +4,7 @@
+  * settled, what pausing means, and Resume. Both the native tree and the terminal update settlement status from live
+  * state while the native clock counts on its own.
+  */
+-import { type Accessor, type JSXNode, Show } from "@oh-my-pi/pi-tui";
++import { type Accessor, type JSXNode, Show, untrack } from "@oh-my-pi/pi-tui";
+ import type { TspSpan } from "@oh-my-pi/pi-wire";
+ import type { PauseWorkStatus } from "../../../modes/view-model/overlays/pause-screen";
+ import "../../styles/panels/pause-screen";
+@@ -64,7 +64,13 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
  			<row key="hero" role="omp.pause.hero" align="center" gap="md">
  				<icon key="glyph" role="omp.pause.glyph" name="pause" />
  				<col gap="none" grow={1} shrink={1}>
@@ -2291,7 +2400,7 @@ index cd1d3da97e..480a790a5c 100644
  function pngSize(png: Uint8Array): { w: number; h: number } {
  	const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
 diff --git a/packages/coding-agent/test/commit-selective-flow.test.ts b/packages/coding-agent/test/commit-selective-flow.test.ts
-index 8407767bc3..da2be09cb7 100644
+index 26421fcf6d..730b8ec898 100644
 --- a/packages/coding-agent/test/commit-selective-flow.test.ts
 +++ b/packages/coding-agent/test/commit-selective-flow.test.ts
 @@ -8,6 +8,7 @@ import {
@@ -2302,59 +2411,85 @@ index 8407767bc3..da2be09cb7 100644
  } from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
  import { createDraft, type Draft, type DraftSource } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
  import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
-@@ -1003,6 +1004,47 @@ describe("selective commit flow", () => {
+@@ -487,7 +488,9 @@ describe("selective commit flow", () => {
+ 		draft.take({ path: ".agents/skills/X/SKILL.md" });
+ 		draft.take({ path: "a/skills/X" });
+ 		draft.take({ path: "a/skills/X/SKILL.md" });
+-		await repo.commit(draft, "refactor: moved skills");
++		const prepared = await prepareCommitSelection(draft);
++		await commitSelection(draft, { subject: "refactor: moved skills" }, { prepared });
++		expect((await repo.git("rev-parse", "HEAD^{tree}")).trim()).toBe(prepared.tree);
+ 
+ 		expect(await repo.git("ls-tree", "-r", "--format=%(objectmode) %(path)", "HEAD")).toBe(
+ 			"100644 .agents/skills/X/SKILL.md\n120000 a/skills/X\n",
+@@ -682,7 +685,8 @@ describe("selective commit flow", () => {
+ 
+ 		const draft = await repo.draft();
+ 		expect(draft.summary()).not.toMatch(/mode \d+ →/);
+-		await repo.commit(draft, "fix: text-only edits");
++		const prepared = await prepareCommitSelection(draft);
++		await commitSelection(draft, { subject: "fix: text-only edits" }, { prepared });
+ 
+ 		const oracleIndex = { GIT_INDEX_FILE: repo.at(".git/oracle-index") };
+ 		await git(repo.root, ["read-tree", "HEAD~1"], oracleIndex);
+@@ -708,7 +712,8 @@ describe("selective commit flow", () => {
+ 		await repo.edit({ "CLAUDE.md": "docs/AGENTS.md" });
+ 		const draft = await repo.draft();
+ 		draft.take({ path: "CLAUDE.md" });
+-		await repo.commit(draft, "docs: retargeted CLAUDE.md");
++		const prepared = await prepareCommitSelection(draft);
++		await commitSelection(draft, { subject: "docs: retargeted CLAUDE.md" }, { prepared });
+ 
+ 		const oracleIndex = { GIT_INDEX_FILE: repo.at(".git/oracle-index") };
+ 		await git(repo.root, ["read-tree", "HEAD~1"], oracleIndex);
+@@ -1059,6 +1064,40 @@ describe("selective commit flow", () => {
  		});
  	});
  
 +	it("commits a confirmed preview while HEAD is unborn", async () => {
-+		const { root, journal, write } = await emptyRepo();
-+		await write("Main", undefined, "first.txt", "first\n");
-+		await journal.flush();
-+		const draft = await createDraft({ cwd: root, journal, caller: "Main" });
++		const repo = await emptyRepo();
++		await repo.edit({ "first.txt": "first\n" });
++		const draft = await repo.draft();
 +		const prepared = await prepareCommitSelection(draft);
 +		expect(prepared.head).toBeNull();
 +		await commitSelection(draft, { subject: "first" }, { prepared });
-+		expect(await git(root, ["show", "HEAD:first.txt"])).toBe("first\n");
-+		expect((await git(root, ["rev-parse", "HEAD^{tree}"])).trim()).toBe(prepared.tree);
++		expect(await repo.git("show", "HEAD:first.txt")).toBe("first\n");
++		expect((await repo.git("rev-parse", "HEAD^{tree}")).trim()).toBe(prepared.tree);
 +	});
 +
 +	it("refuses hook-staged content outside a confirmed preview and retries that same preview", async () => {
-+		const { root, journal, write } = await emptyRepo();
-+		await Bun.write(path.join(root, "file.txt"), "base\n");
-+		await git(root, ["add", "file.txt"]);
-+		await git(root, ["commit", "-qm", "seed"]);
-+		await write("Main", undefined, "file.txt", "selected\n");
-+		await Bun.write(path.join(root, "other.txt"), "unpreviewed\n");
-+		await journal.flush();
-+		const draft = await createDraft({ cwd: root, journal, caller: "Main" });
++		const repo = await emptyRepo();
++		await repo.seed({ "file.txt": "base\n" });
++		await repo.edit({ "file.txt": "selected\n" });
++		await Bun.write(repo.at("other.txt"), "unpreviewed\n");
++		const draft = await repo.draft();
 +		const prepared = await prepareCommitSelection(draft);
-+		const head = await git(root, ["rev-parse", "HEAD"]);
-+		const index = await git(root, ["ls-files", "--stage"]);
-+		await git(root, ["config", "core.hooksPath", ".git/hooks"]);
-+		const hook = path.join(root, ".git", "hooks", "pre-commit");
-+		await Bun.write(hook, "#!/bin/sh\ngit add -- other.txt\n");
-+		await fs.chmod(hook, 0o755);
++		const head = await repo.head();
++		const index = await repo.git("ls-files", "--stage");
++		await installHook(repo.root, "pre-commit", ["git add -- other.txt"]);
 +		const context = { prepared };
 +		await expect(commitSelection(draft, { subject: "confirmed" }, context)).rejects.toThrow(
 +			"index changed after preview",
 +		);
-+		expect(await git(root, ["rev-parse", "HEAD"])).toBe(head);
-+		expect(await git(root, ["ls-files", "--stage"])).toBe(index);
-+		await fs.rm(hook);
++		expect(await repo.head()).toBe(head);
++		expect(await repo.git("ls-files", "--stage")).toBe(index);
++		await fs.rm(repo.at(".git/hooks/pre-commit"));
 +		await commitSelection(draft, { subject: "confirmed" }, context);
-+		expect(await git(root, ["show", "HEAD:file.txt"])).toBe("selected\n");
-+		expect((await git(root, ["rev-parse", "HEAD^{tree}"])).trim()).toBe(prepared.tree);
-+		expect(await git(root, ["ls-tree", "--name-only", "HEAD"])).not.toContain("other.txt");
++		expect(await repo.git("show", "HEAD:file.txt")).toBe("selected\n");
++		expect((await repo.git("rev-parse", "HEAD^{tree}")).trim()).toBe(prepared.tree);
++		expect(await repo.git("ls-tree", "--name-only", "HEAD")).not.toContain("other.txt");
 +	});
 +
  	it("tells an empty repository apart from an empty selection when committing", async () => {
  		const repo = await emptyRepo();
  		await repo.seed({ "a.ts": "export const a = 1;\n" });
-@@ -1134,7 +1176,11 @@ describe("selective commit flow", () => {
+@@ -1190,8 +1229,12 @@ describe("selective commit flow", () => {
  			const script = path.join(await tempDir("omp-clean-filter-"), "clean.sh");
  			// logo.bin stands in for a Git LFS file; wide.dat is not valid UTF-8 and its attribute turns CRLF into LF.
  			await Bun.write(script, "#!/bin/sh\nprintf 'pointer:'\ncat\n");
--			await repo.git("config", "filter.asset.clean", `sh ${script}`);
+-			// Git runs the filter through `sh -c`, which would eat a Windows path's backslashes unquoted.
+-			await repo.git("config", "filter.asset.clean", `sh '${script}'`);
++			// Git runs the filter through `sh -c`; quote the path and keep Windows separators shell-safe.
 +			await repo.git(
 +				"config",
 +				"filter.asset.clean",
@@ -2363,6 +2498,15 @@ index 8407767bc3..da2be09cb7 100644
  			await repo.git("config", "filter.asset.required", "true");
  			const wide = (text: string) => Buffer.concat([Buffer.from(text), Buffer.from([0xff])]);
  			await repo.seed({
+@@ -1356,7 +1399,7 @@ describe("selective commit flow", () => {
+ 		const tree = await repo.git("rev-parse", "HEAD^{tree}");
+ 
+ 		const amended = await repo.commit(await repo.draft(), { subject: "feat: corrected subject", amend: true });
+-		expect(amended).toMatchObject({ amended: head, parent, paths: ["note.txt"] });
++		expect(amended).toMatchObject({ amended: head, parent, paths: ["note.txt"], messageOnly: true });
+ 		expect(await repo.head()).toBe(amended.sha);
+ 		expect(amended.sha).not.toBe(head);
+ 		expect(await repo.git("log", "-1", "--format=%s")).toBe("feat: corrected subject\n");
 diff --git a/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts b/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts
 index 00539cd8f3..980de04d78 100644
 --- a/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts
@@ -2480,7 +2624,7 @@ index 303e90dbbb..4b7ea2a3bf 100644
  			return registerBody(manager(args[0]), String(args[1]), args[2] === true);
  		case "registerOutput": {
 diff --git a/packages/coding-agent/test/helpers/tcodingagen19.ts b/packages/coding-agent/test/helpers/tcodingagen19.ts
-index dbc916cde0..aab0398fe9 100644
+index 5b628f67e0..be87e859bf 100644
 --- a/packages/coding-agent/test/helpers/tcodingagen19.ts
 +++ b/packages/coding-agent/test/helpers/tcodingagen19.ts
 @@ -7,7 +7,6 @@ import * as path from "node:path";
@@ -2491,15 +2635,27 @@ index dbc916cde0..aab0398fe9 100644
  import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
  import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
  import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-@@ -33,7 +32,7 @@ export interface ModeHarnessOptions {
+@@ -33,7 +32,10 @@ export interface ModeHarnessOptions {
  	startTerminal?: boolean;
  	/** Hand the mode a fresh `EventBus` (exposed as `eventBus`). */
  	eventBus?: boolean;
 -	setToolUIContext?: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
-+	setToolUIContext?: ConstructorParameters<typeof InteractiveMode>[2];
++	setToolUIContext?: (
++		context: import("../../src/extensibility/extensions/types").ExtensionUIContext | undefined,
++		hasUI: boolean,
++	) => void;
+ 	/** Overrides passed to `Settings.init({ inMemory: true, cwd: dir, overrides })`. */
+ 	settingsOverrides?: Record<string, unknown>;
  	/** Run after global settings init, before the session is built. */
- 	setup?: (env: { dir: string; authStorage: AuthStorage }) => void | Promise<void>;
- }
+@@ -81,7 +83,7 @@ export async function createModeHarness(options: ModeHarnessOptions = {}): Promi
+ 	const mode = new InteractiveMode(
+ 		session,
+ 		"test",
+-		options.setToolUIContext,
++		(context, hasUI) => options.setToolUIContext?.(typeof context === "function" ? context() : context, hasUI),
+ 		undefined,
+ 		undefined,
+ 		options.eventBus ? eventBus : undefined,
 diff --git a/packages/coding-agent/test/interactive-mode-loop.test.ts b/packages/coding-agent/test/interactive-mode-loop.test.ts
 index 80871a4086..fa5da8305e 100644
 --- a/packages/coding-agent/test/interactive-mode-loop.test.ts

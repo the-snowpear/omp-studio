@@ -9,6 +9,7 @@ import {
 } from "./generation-speed";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { requestStall, watchRequestStall } from "./services/request-diagnostics-service";
+import { projectTodoPlan } from "./services/agent-hub-service";
 import { watchShellOutput } from "./services/job-output";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
 import { readSessionCapabilities } from "./services/composer-mentions-service";
@@ -124,6 +125,8 @@ export class StudioStateProjector {
 	readonly #unsubscribePeers: () => void;
 	readonly #hintJobs = new Map<number, "skills" | "mcp">();
 	readonly #unsubscribeTaskModel: () => void;
+	#modelCatalogRevision = 0;
+	#unsubscribeCatalog: (() => void) | undefined;
 	readonly #unsubscribeAgents: () => void;
 	#unsubscribeJobs: () => void = () => {};
 	#unsubscribeMemoryCredential: () => void = () => {};
@@ -230,6 +233,7 @@ export class StudioStateProjector {
 						this.commitStateChange();
 					}
 				}
+				if (event.type === "todo_updated" || event.type === "queue_update") this.#scheduleStateCommit();
 				if (event.type === "advisor_cost_changed") this.#scheduleTelemetry(false);
 				if (event.type === "model_changed" || event.type === "thinking_level_changed") this.commitStateChange();
 			}) ?? (() => {});
@@ -315,6 +319,14 @@ export class StudioStateProjector {
 		const bindRequests = () => {
 			this.#unsubscribeRequests();
 			const residency = runtime.workerResidency?.() ?? "active";
+			this.#unsubscribeCatalog?.();
+			this.#unsubscribeCatalog =
+				residency === "active" || residency === "sleeping"
+					? runtime.session.modelRegistry?.onCatalogLanded?.(() => {
+							this.#modelCatalogRevision++;
+							this.#scheduleStateCommit();
+						})
+					: undefined;
 			this.#unsubscribeRequests =
 				residency === "active" || residency === "sleeping"
 					? watchRequestStall(runtime.session.requests, () => this.#scheduleStateCommit())
@@ -474,9 +486,11 @@ export class StudioStateProjector {
 			// so cloning them here only copied the same bytes twice per snapshot.
 			...(this.#pendingInteraction === undefined ? {} : { pendingInteraction: this.#pendingInteraction }),
 			...(loop === undefined ? {} : { loop }),
+			modelCatalogRevision: this.#modelCatalogRevision,
 			...(model === undefined ? {} : { model }),
 			...(taskModel === undefined ? {} : { taskModel }),
 			live,
+			todoPlan: projectTodoPlan(this.#runtime.session.getTodoPhases?.()),
 			pendingMessages: this.#runtime.session.queuedMessageCount,
 			scheduledPromptsCount: scheduled.length,
 			...(scheduled[0] ? { nextScheduledAt: scheduled[0].dueAt } : {}),
@@ -533,11 +547,11 @@ export class StudioStateProjector {
 			};
 		}
 		if (vibe !== undefined) snapshot.vibe = { enabled: vibe.enabled, workerAgentIds: vibe.workerAgentIds };
-		if (this.#runtime.session.isFastModeEnabled?.() === true) {
-			snapshot.fast = {
-				enabled: true,
-				active: this.#runtime.session.isFastModeActive?.() === true,
-			};
+		const fastSupported = this.#runtime.session.isFastModeSupported?.();
+		const fastEnabled = this.#runtime.session.isFastModeEnabled?.() === true;
+		const fastActive = this.#runtime.session.isFastModeActive?.() === true;
+		if (fastSupported !== undefined || fastEnabled || fastActive) {
+			snapshot.fast = { enabled: fastEnabled, active: fastActive, supported: fastSupported };
 		}
 		const prewalk = this.#runtime.session.getPrewalkState?.();
 		if (prewalk?.target) {
@@ -925,6 +939,7 @@ export class StudioStateProjector {
 		this.#unsubscribeHints();
 		this.#unsubscribePeers();
 		this.#unsubscribeTaskModel();
+		this.#unsubscribeCatalog?.();
 		this.#unsubscribeAgents();
 		this.#unsubscribeJobs();
 		this.#unsubscribeMemoryCredential();

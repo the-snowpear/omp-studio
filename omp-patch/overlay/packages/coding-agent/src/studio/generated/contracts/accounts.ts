@@ -11,7 +11,16 @@ export interface AccountQuotaScope {
 	sharedGroup?: string;
 }
 
-export type AccountUsageUnit = "percent" | "tokens" | "requests" | "credits" | "usd" | "minutes" | "bytes" | "unknown";
+export type AccountUsageUnit =
+	| "percent"
+	| "tokens"
+	| "requests"
+	| "credits"
+	| "usd"
+	| "kwh"
+	| "minutes"
+	| "bytes"
+	| "unknown";
 
 export interface AccountUsageAmount {
 	unit: AccountUsageUnit;
@@ -51,6 +60,12 @@ export interface AccountQuotaWindow {
 }
 
 export interface AccountResetCredit {
+	/** Single-use reference to one grant in the current detailed snapshot, not the provider's private ID. */
+	creditId?: string;
+	redeemable?: boolean;
+	next?: boolean;
+	blocking?: string[];
+	grantedAt?: string;
 	title: string;
 	status?: string;
 	expiresAt?: string;
@@ -62,10 +77,29 @@ export interface AccountResetCredit {
 
 export interface AccountResetStatus {
 	state: "unfetched" | "available" | "unavailable";
+	reason?: string;
+	cooldownUntil?: string;
+	retryAt?: number;
+	pending?: boolean;
 	availableCount?: number;
 	redeemableCount?: number;
 	eligible?: boolean;
 	credits: AccountResetCredit[];
+}
+
+export interface AccountResetRedemption {
+	kind: "accounts.reset.redeem";
+	sessionId: string;
+	provider: string;
+	credentialId: number;
+	creditId: string;
+	confirmed: true;
+}
+
+export interface AccountResetOutcome {
+	state: "redeemed" | "refused" | "unknown";
+	code: string;
+	cleared?: string[];
 }
 
 export interface AccountRoutingPolicy {
@@ -98,6 +132,9 @@ export interface StudioAccountStatus {
 	organization?: string;
 	source: "oauth" | "api-key" | "ambient";
 	active: boolean;
+	origin?: "oauth" | "api_key" | "login" | "runtime" | "config" | "env";
+	envVar?: string;
+	notes?: string[];
 	limits: AccountQuotaWindow[];
 	reportedAt?: number;
 	resets: AccountResetStatus;
@@ -106,11 +143,17 @@ export interface StudioAccountStatus {
 export type AccountStatusEntry = StudioAccountStatus;
 
 export interface AccountStatusResult {
+	currentSource?: {
+		provider: string;
+		description: string;
+	};
 	accounts: StudioAccountStatus[];
 	unassigned: Array<{
 		provider: string;
 		reportedAt: number;
 		limits: AccountQuotaWindow[];
+		notes?: string[];
+		subscriptionPlan?: string;
 	}>;
 	refreshedAt?: number;
 	refreshing: boolean;
@@ -145,16 +188,20 @@ export type SessionAccountsOperation =
 			kind: "session.accounts.unpin";
 			sessionId: string;
 			provider: string;
-	  };
+	  }
+	| AccountResetRedemption;
 
 export const SESSION_ACCOUNTS_KINDS = [
 	"session.accounts.oauth.list",
 	"session.accounts.pin",
 	"session.accounts.unpin",
+	"accounts.reset.redeem",
 ] as const;
 
 export type SessionAccountsResultMap = {
-	[K in SessionAccountsOperation["kind"]]: SessionOAuthAccountsReadModel;
+	[K in SessionAccountsOperation["kind"]]: K extends "accounts.reset.redeem"
+		? AccountResetOutcome
+		: SessionOAuthAccountsReadModel;
 };
 
 export function isSessionAccountsKind(kind: string): kind is SessionAccountsOperation["kind"] {

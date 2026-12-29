@@ -20,7 +20,6 @@ import { readGitGraphLayout } from "../git/gitGraphMemory";
 import { useGitWorkspace } from "../git/GitWorkspaceContext";
 import {
   getPreviewChanges,
-  getPreviewCtxParts,
   getPreviewDiff,
   getPreviewFileTree,
   getPreviewProblems,
@@ -251,52 +250,6 @@ export function PreviewTokenTrigger() {
       <span className="t-item"><Icon name="arrow-d" extra="sm" /><b><RollingText text={t.outputTokens} /></b></span>
       <span className="t-sep" aria-hidden="true" />
       <span className="t-item"><b><RollingText text={t.cacheTokens} /></b>&nbsp;cache</span>
-    </>
-  );
-}
-
-export function PreviewContextTrigger() {
-  const t = getPreviewTelemetry(useI18n().resolvedLanguage === "zh");
-  return (
-    <>
-      <span className="ctx-ring" style={{ ["--ctx-p" as string]: t.ctxPct }} aria-hidden="true" data-tip={`Context ${t.ctxPct}%`} />
-      <span className="t-item"><b><RollingText text={`${t.ctxPct}%`} order={t.ctxPct} /></b></span>
-    </>
-  );
-}
-
-export function PreviewContextPanel() {
-  const { marks } = usePreviewMode();
-  const zh = useI18n().resolvedLanguage === "zh";
-  const t = getPreviewTelemetry(zh);
-  const ctxParts = getPreviewCtxParts(zh);
-  const tone = t.ctxPct > 80 ? "red" : t.ctxPct > 60 ? "amber" : "green";
-  return (
-    <>
-      <div className="tp-head"><Icon name="layers" extra="sm" />{zh ? "CONTEXT 构成" : "CONTEXT BREAKDOWN"}<span className="spacer" /><span className={`chip ${tone} xs`}>{t.ctxPct}%</span></div>
-      <div className="tp-ctx" style={{ paddingTop: 12 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-          <span>{zh ? "已使用" : "Used"}</span>
-          <b className="mono" style={{ fontSize: 13 }}>{t.usedExact} / {t.totalExact}{zh ? `（${t.ctxPct}.0%）` : ` (${t.ctxPct}.0%)`}</b>
-        </div>
-        <div className="ctxbar">
-          {ctxParts.map((part) => (
-            <i key={part.name} style={{ width: `${part.pct}%`, background: part.color }} data-tip={part.name} />
-          ))}
-        </div>
-        <div className="ctx-legend">
-          {ctxParts.map((part) => (
-            <div key={part.name} className="cl-row">
-              <span className="cl-dot" style={{ background: part.color }} />
-              <span>{part.name}</span>
-              <span className="cl-v">{part.v}</span>
-            </div>
-          ))}
-        </div>
-        <div className="tiny muted" style={{ borderTop: "1px solid var(--border)", paddingTop: 8 }}>
-          {zh ? `Compact：${t.compact} · 上次 Compact：3 天前 · 阈值 80%${marks ? " · 演示数据" : ""}` : `Compact: ${t.compact} · Last Compact: 3 days ago · Threshold 80%${marks ? " · Demo data" : ""}`}
-        </div>
-      </div>
     </>
   );
 }

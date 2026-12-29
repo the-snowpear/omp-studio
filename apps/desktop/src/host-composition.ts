@@ -964,7 +964,8 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     seams.commands ??
     createDesktopSemanticCommands({
       mediaFiles: runtimeMediaFilesForLibrary(artifactLibraryForProfile(context.profileDirectory)),
-      mediaWorkspaceId: workspaceId,
+      workspaceId,
+      confirmQueueRemoval: target => context.conversations.confirmRemoval(target),
       ...(chatWorkspace === undefined ? {} : { chatWorkspace: {
         get cwd() { return chatWorkspace.cwd; },
         resolveThreadId: async threadId => {

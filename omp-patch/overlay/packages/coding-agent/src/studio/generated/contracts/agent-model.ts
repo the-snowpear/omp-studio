@@ -29,6 +29,7 @@ export type AgentModelOperation =
 			sessionId: string;
 			agentId: string;
 			model: string;
+			expectedGeneration?: number;
 	  }
 	| {
 			kind: "agent.effort.set";

@@ -21,7 +21,7 @@ import QRCode from "qrcode";
 import { getMobileCertificate } from "../mobile-certificate.js";
 import { activeArtifactLibrary } from "../artifact-library.js";
 import { artifactResponse } from "../chrome-artifacts.js";
-import { HostControl, isViewCommand } from "./control.js";
+import { HostControl, isComposerWrite, isViewCommand } from "./control.js";
 import type { SharedTerminals } from "./terminals.js";
 import { desktopText, setDesktopLanguage } from "../desktop-language-shared.js";
 import { MediaUploadManager } from "../media-upload.js";
@@ -132,6 +132,10 @@ export async function startWebServer(options: WebServerOptions) {
       });
       saving = save.catch(() => {});
       return save;
+    },
+    beforeQuery: (req, query) => {
+      if (isComposerWrite(query.queryName))
+        options.control.assert(adapter.authorize(req, true)?.id ?? "", req.headers["x-studio-control"]);
     },
     beforeCommand: (req, command) => {
       if (!isViewCommand(command.commandName, command.input))

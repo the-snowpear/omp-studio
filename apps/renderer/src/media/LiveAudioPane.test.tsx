@@ -33,6 +33,39 @@ it("demo Live reviews before activation and mute/stop never use the microphone o
   fireEvent.click(screen.getByRole("button", { name: "停止 Live" })); expect((screen.getByRole("button",{name:"停止 Live"}) as HTMLButtonElement).disabled).toBe(true);
   expect(client.command).not.toHaveBeenCalled(); expect(client.query).not.toHaveBeenCalled();
 });
+it("offers native Grok voices and confirms a model reconnect without restarting a preview call", () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><LiveAudioPane client={client} available={false} /></PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(screen.getByRole("combobox", { name: "通话模型" }));
+  fireEvent.click(screen.getByRole("option", { name: /Grok Voice/ }));
+  fireEvent.click(screen.getByRole("combobox", { name: "音色" }));
+  fireEvent.click(screen.getByRole("option", { name: "zenith" }));
+  fireEvent.click(screen.getByRole("button", { name: "准备开始 Live" }));
+  expect(screen.getByLabelText("确认 Live 调用").textContent).toContain("zenith");
+  fireEvent.click(screen.getByRole("button", { name: "确认打开麦克风并连接" }));
+  view.rerender(page("en"));
+  fireEvent.click(screen.getByRole("combobox", { name: "Call model" }));
+  fireEvent.click(screen.getByRole("option", { name: /GPT-Live.*Stencil/ }));
+  expect(screen.getByLabelText("Confirm model switch").textContent).toContain("New charges");
+  expect(screen.getByLabelText("Confirm model switch").textContent).toContain("default voice");
+  expect(screen.getByRole("combobox", { name: "Voice" }).textContent).toContain("Provider default");
+  view.rerender(page("zh"));
+  expect(screen.getByLabelText("确认切换模型").textContent).toContain("默认音色");
+  fireEvent.click(screen.getByRole("button", { name: "确认重连" }));
+  expect(screen.getByRole("combobox", { name: "通话模型" }).textContent).toContain("GPT-Live");
+  expect(screen.getByRole("combobox", { name: "音色" }).textContent).toContain("服务默认音色");
+  fireEvent.click(screen.getByRole("combobox", { name: "通话模型" }));
+  fireEvent.click(screen.getByRole("option", { name: /Grok Voice/ }));
+  fireEvent.click(screen.getByRole("button", { name: "确认重连" }));
+  expect(screen.getByRole("combobox", { name: "音色" }).textContent).toContain("eve");
+  expect(screen.getByRole("meter", { name: "麦克风电平" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "停止 Live" }));
+  expect(screen.getByText("通话已结束。")).toBeTruthy();
+  expect(client.query).not.toHaveBeenCalled(); expect(client.command).not.toHaveBeenCalled();
+});
+
 it("shared Web does not claim microphone capability from Runtime availability", () => {
   const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
   render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled={false}><LiveAudioPane client={client} available sessionId="s" /></PreviewModeProvider></I18nProvider>);
@@ -213,4 +246,109 @@ it("localizes WebRTC capture fault codes and LiveCaptureError reactively across 
 
   view.rerender(page("zh", undefined));
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "保存连接与音色" }).disabled).toBe(true);
+});
+
+function nativeCall() {
+  const idle = { ...getPreviewLiveAudio(false), model: "xai/grok-voice-3.0", provider: "stencil" as const };
+  const audioId = "local-call";
+  let state = idle;
+  const stopTrack = vi.fn();
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: stopTrack }] }));
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  const attachLiveAudio = vi.fn(async () => ({ ok: true }));
+  const detachLiveAudio = vi.fn(async () => { state = idle; return { ok: true }; });
+  const controlLiveAudio = vi.fn(async ({ input }: { input: { kind: string; muted?: boolean; model?: string; voice?: string } }) => {
+    state = { ...state, audioId, attached: true, route: "host", model: input.model ?? state.model, voice: input.voice ?? state.voice,
+      muted: input.muted ?? state.muted, phase: input.muted ? "muted" : "listening" };
+    return { ok: true };
+  });
+  vi.stubGlobal("ompStudioChrome", { attachLiveAudio, controlLiveAudio, detachLiveAudio });
+  const query = vi.fn(async () => state);
+  const command = vi.fn(async () => ({ requestId: "prepare" }));
+  const client = { command, query, getState: () => ({ commands: { prepare: {
+    status: "completed", commandName: "live.audio.prepare", requestId: "prepare", result: { result: { audioId } },
+  } } }) } as unknown as StudioClient;
+  const page = (lang: "zh" | "en", remote = false, nativeAvailable = true) => <I18nProvider forcedLanguage={lang}>
+    <PreviewModeProvider switchEnabled={false}>
+      <LiveAudioPane client={client} sessionId="s" available webrtcAvailable nativeAvailable={nativeAvailable} remote={remote} />
+    </PreviewModeProvider>
+  </I18nProvider>;
+  return { page, query, command, controlLiveAudio, attachLiveAudio, detachLiveAudio, stopTrack, getUserMedia, audioId };
+}
+
+it("opens native audio only after confirmation and keeps microphone ownership through language and model changes", async () => {
+  const call = nativeCall();
+  const view = render(call.page("zh"));
+  expect((await screen.findByRole<HTMLInputElement>("spinbutton", { name: /空闲自动挂断/ })).value).toBe("10");
+  fireEvent.click(screen.getByRole("combobox", { name: "音色" }));
+  fireEvent.click(screen.getByRole("option", { name: "zenith" }));
+  fireEvent.click(screen.getByRole("button", { name: "准备开始 Live" }));
+  expect(call.getUserMedia).not.toHaveBeenCalled();
+  expect(call.command).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认打开麦克风并连接" }));
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("button", { name: "静音" }).disabled).toBe(false));
+  expect(call.stopTrack).toHaveBeenCalledOnce();
+  expect(call.attachLiveAudio).toHaveBeenCalledWith({ audioId: call.audioId, sessionId: "s", route: "host" });
+  expect(call.controlLiveAudio).toHaveBeenCalledWith({ audioId: call.audioId, input: { kind: "start", model: "xai/grok-voice-3.0", voice: "zenith" } });
+  view.rerender(call.page("en"));
+  fireEvent.click(screen.getByRole("button", { name: "Mute" }));
+  await screen.findByRole("button", { name: "Unmute" });
+  fireEvent.click(screen.getByRole("combobox", { name: "Call model" }));
+  fireEvent.click(screen.getByRole("option", { name: /GPT-Live.*Stencil/ }));
+  expect(call.controlLiveAudio).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("Confirm model switch").textContent).toContain("default voice");
+  view.rerender(call.page("zh"));
+  expect(screen.getByLabelText("确认切换模型").textContent).toContain("默认音色");
+  fireEvent.click(screen.getByRole("button", { name: "确认重连" }));
+  await waitFor(() => expect(screen.queryByLabelText("确认切换模型")).toBeNull());
+  expect(screen.getByRole("combobox", { name: "音色" }).textContent).toContain("服务默认音色");
+  expect(screen.getByRole("button", { name: "取消静音" })).toBeTruthy();
+  expect(call.controlLiveAudio).toHaveBeenLastCalledWith({ audioId: call.audioId, input: { kind: "switch", model: "openai/gpt-live-1.1" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "停止 Live" })); });
+  expect(call.detachLiveAudio).toHaveBeenCalledOnce();
+  expect(call.command).toHaveBeenCalledOnce();
+  expect(openWebRtcCapture).not.toHaveBeenCalled();
+});
+
+it.each([[true, true], [false, false]])("does not send Grok to WebRTC or open devices on remote=%s, nativeAvailable=%s", async (remote, native) => {
+  vi.stubGlobal("RTCPeerConnection", class {});
+  const call = nativeCall();
+  render(call.page("en", remote, native));
+  await screen.findByText("Requires local desktop audio");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review Live call" }).disabled).toBe(true);
+  expect(call.getUserMedia).not.toHaveBeenCalled();
+  expect(call.command).not.toHaveBeenCalled();
+  expect(openWebRtcCapture).not.toHaveBeenCalled();
+});
+
+it("detaches immediately when stopped during native startup and ignores late success", async () => {
+  const call = nativeCall();
+  const starting = Promise.withResolvers<{ ok: boolean }>();
+  call.controlLiveAudio.mockReturnValueOnce(starting.promise);
+  render(call.page("en"));
+  await screen.findByRole("spinbutton");
+  fireEvent.click(screen.getByRole("button", { name: "Review Live call" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open microphone and connect" }));
+  await waitFor(() => expect(call.controlLiveAudio).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "Stop Live" }));
+  expect(call.detachLiveAudio).toHaveBeenCalledWith({ audioId: call.audioId });
+  await act(async () => { starting.resolve({ ok: true }); });
+  expect(call.detachLiveAudio).toHaveBeenCalledOnce();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review Live call" }).disabled).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("cancels a late native reservation without opening devices after the window leaves", async () => {
+  const call = nativeCall();
+  const pending = Promise.withResolvers<{ requestId: string }>();
+  call.command.mockReturnValueOnce(pending.promise);
+  const view = render(call.page("en"));
+  await screen.findByRole("spinbutton");
+  fireEvent.click(screen.getByRole("button", { name: "Review Live call" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open microphone and connect" }));
+  await waitFor(() => expect(call.command).toHaveBeenCalledOnce());
+  view.unmount();
+  await act(async () => { pending.resolve({ requestId: "prepare" }); });
+  expect(call.query).toHaveBeenCalledWith("live.webrtc.release", { sessionId: "s", audioId: call.audioId });
+  expect(call.attachLiveAudio).not.toHaveBeenCalled();
 });

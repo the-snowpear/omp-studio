@@ -42,6 +42,8 @@
 .context-card-row.is-free .context-card-percent { color: var(--text-3); }
 .context-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 31px; margin-top: 2px; font-size: var(--fs-11); }
 .context-card-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.context-card-facts { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0; font-size: var(--fs-11); line-height: 1.45; color: var(--text-3); }
+.context-card-facts:empty { display: none; }
 .context-card-actions { display: flex; align-items: center; flex-shrink: 0; gap: 8px; }
 .context-card-footer button { display: inline-flex; align-items: center; gap: 2px; padding: 4px 0 4px 6px; border: 0; border-radius: var(--r-4); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-11); white-space: nowrap; cursor: pointer; }
 .context-card-footer button:hover:not(:disabled) { color: var(--text); }

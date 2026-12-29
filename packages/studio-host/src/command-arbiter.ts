@@ -68,6 +68,7 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
     operation.kind === "operator.manifest.get" ||
     operation.kind === "agent.list" ||
     operation.kind === "agent.get" ||
+    operation.kind === "agent.model.inspect" ||
     operation.kind === "agent.transcript.read" ||
     operation.kind === "agent.conversation.read" ||
     operation.kind === "agent.peers.list" ||
@@ -112,6 +113,8 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
     operation.kind === "agent.send" ||
     operation.kind === "agent.command.invoke" ||
     operation.kind === "agent.view.focus" ||
+    operation.kind === "agent.stop" ||
+    operation.kind === "agent.model.set" ||
     operation.kind === "agent.kill" ||
     operation.kind === "agent.revive" ||
     operation.kind === "agent.release" ||

@@ -293,7 +293,9 @@ it("keeps the configured default separate from a bound conversation's Runtime sn
     <ComposerModelPicker client={client} preview={false} refreshKey="bound" snapshot={snapshot} can={() => false} busy={false} onRun={vi.fn()} />
   </PreviewModeProvider></I18nProvider>);
   await act(async () => {});
-  expect(screen.getByRole("button", { name: "Select Model" }).getAttribute("aria-description")).toBe("—");
+  const picker = screen.getByRole("button", { name: "Select Model" });
+  expect(picker.getAttribute("aria-description")).toBe("No model selected");
+  expect(picker.textContent).not.toContain("draft-default");
 });
 
 function usageClient(usage: TokenUsageReadModel = EMPTY_USAGE) {

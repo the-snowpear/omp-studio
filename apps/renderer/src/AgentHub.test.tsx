@@ -14,6 +14,7 @@ import type {
   StateVersion,
   StudioAgentSnapshot,
 } from "@omp-studio/studio-protocol";
+import { I18nProvider } from "./i18n";
 import { AgentHubPage, setHubIntent } from "./AgentHub";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { TAB_PANE_MS } from "./pageTransition";
@@ -243,7 +244,7 @@ describe("AgentHubPage real-mode projection", () => {
     });
     fireEvent.click(screen.getByRole("option", { name: /Lockfile Auditor/ }));
     const revive = screen.getByRole("button", { name: /恢复/ }) as HTMLButtonElement;
-    const kill = screen.getByRole("button", { name: /停止/ }) as HTMLButtonElement;
+    const kill = screen.getByRole("button", { name: "终止代理" }) as HTMLButtonElement;
     // A read-only agent can still be read: only the conversation's composer is locked.
     const open = screen.getByRole("button", { name: "打开对话" }) as HTMLButtonElement;
     expect(revive.disabled).toBe(true);
@@ -256,7 +257,7 @@ describe("AgentHubPage real-mode projection", () => {
   it("offers only the lifecycle actions that fit the agent's state", () => {
     renderHub(snapshotWith([snapshotAgent({ status: "running" })]));
     fireEvent.click(screen.getByRole("option", { name: /Lockfile Auditor/ }));
-    expect(screen.getByRole("button", { name: /^停止$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^终止代理$/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /恢复/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /释放/ })).toBeNull();
     cleanup();
@@ -264,7 +265,7 @@ describe("AgentHubPage real-mode projection", () => {
     renderHub(snapshotWith([snapshotAgent({ status: "aborted" })]));
     fireEvent.click(screen.getByRole("option", { name: /Lockfile Auditor/ }));
     expect(screen.getByRole("button", { name: /释放/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^停止$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^终止代理$/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /恢复/ })).toBeNull();
   });
 
@@ -308,18 +309,157 @@ describe("AgentHubPage real-mode projection", () => {
       capabilities: hubCapabilities("agent.kill"),
     });
     fireEvent.click(screen.getByRole("option", { name: /Lockfile Auditor/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^停止$/ }));
-    const dialog = screen.getByRole("dialog", { name: "结束任务" });
-    expect(dialog.textContent).toMatch(/确定结束「Lockfile Auditor」吗？结束后无法恢复。/);
-    expect(dialog.textContent).not.toMatch(/tombstone|InteractionDeck|registry|abort/i);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Kill" }));
+    fireEvent.click(screen.getByRole("button", { name: /^终止代理$/ }));
+    const dialog = screen.getByRole("dialog", { name: "终止代理" });
+    expect(dialog.textContent).toContain("Lockfile Auditor");
+    expect(dialog.textContent).toContain("排队消息不会重新启动代理");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认终止代理" }));
     await waitFor(() => {
       expect(command).toHaveBeenCalledWith("agent.kill", {
         agentId: "agent-0001",
         expectedGeneration: 1,
       });
     });
-    expect(screen.queryByRole("dialog", { name: "结束任务" })).toBeNull();
+    expect(await within(dialog).findByText("已完成")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+    expect(screen.queryByRole("dialog", { name: "终止代理" })).toBeNull();
+  });
+
+  it("stops only the current turn and keeps job cancellation a separate action", async () => {
+    const command = vi.fn(async () => ({ requestId: "control" }));
+    const client = { ...mockClient(), command, getState: () => ({ commands: { control: { status: "completed" } } }) } as unknown as StudioClient;
+    const snapshot = snapshotWith([snapshotAgent({ status: "running", generation: 4 as Generation, stage: "Vibe follow-up", completionPercent: 60 })]);
+    snapshot.vibe = { enabled: true, workerAgentIds: ["agent-0001" as AgentId] };
+    snapshot.jobs = [{ jobId: "job-1", type: "task", status: "queued", generation: 8, label: "Queued work", ownerAgentId: "Main" }] as OperatorStateSnapshot["jobs"];
+    renderHub(snapshot, { client, runtimeConnected: true, capabilities: hubCapabilities("agent.kill", "agent.stop", "job.cancel") });
+    fireEvent.click(screen.getByRole("option", { name: /Lockfile Auditor/ }));
+    expect(screen.getByText("Vibe 工作代理")).toBeTruthy();
+    expect(screen.getAllByText("Vibe follow-up").length).toBeGreaterThan(0);
+    expect(document.querySelector('[data-tip="代理估计的完成度"]')?.textContent).toBe("60%");
+    fireEvent.click(screen.getByRole("button", { name: "停止当前轮" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/只中断当前轮/)).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "确认停止当前轮" }));
+    fireEvent.click(await dialog.findByRole("button", { name: "完成" }));
+    fireEvent.click(within(screen.getByRole("tablist", { name: "代理工作区" })).getByRole("tab", { name: "后台任务" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(command.mock.calls).toEqual([
+      ["agent.stop", { agentId: "agent-0001", expectedGeneration: 4 }],
+      ["job.cancel", { jobId: "job-1", expectedGeneration: 8 }],
+    ]);
+  });
+
+  it.each([
+    { preview: false, stop: false },
+    { preview: false, stop: true },
+    { preview: true, stop: false },
+  ])("warns only when cancelling an extension agent's job (preview=$preview, stop=$stop)", ({ preview, stop }) => {
+    if (preview) window.history.replaceState(null, "", "?preview=1&marks=off");
+    const snapshot = snapshotWith([snapshotAgent({ status: "running", source: "extension" })]);
+    const job = { type: "task", status: "running", generation: 8, ownerAgentId: "Main" };
+    snapshot.jobs = [
+      { ...job, jobId: "turn", label: "Extension turn", source: "extension", agentId: "agent-0001" },
+      { ...job, jobId: "native", label: "Native task", source: "native", agentId: "agent-0002" },
+      { ...job, jobId: "standalone", label: "Standalone extension", type: "extension", source: "extension" },
+      { ...job, jobId: "legacy", label: "Legacy task", status: "queued", agentId: "agent-0003" },
+    ] as OperatorStateSnapshot["jobs"];
+    const client = mockClient();
+    const capabilities = preview ? hubCapabilities() : hubCapabilities("job.cancel", ...(stop ? ["agent.stop"] : []));
+    const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+      <AgentHubPage client={client} snapshot={snapshot} capabilities={capabilities} runtime={{ status: "connected", classification: "managed" }} onOpenMain={() => {}} />
+    </PreviewModeProvider></I18nProvider>;
+    const view = render(page("zh"));
+    fireEvent.click(within(screen.getByRole("tablist", { name: "代理工作区" })).getByRole("tab", { name: "后台任务" }));
+    if (!preview) expect(screen.getByText(/取消扩展代理的作业可能永久终止该代理/)).toBeTruthy();
+    for (const language of ["zh", "en", "zh"] as const) {
+      view.rerender(page(language));
+      const cancel = (name: RegExp) => within(screen.getByRole("button", { name }))
+        .getByRole<HTMLButtonElement>("button", { name: language === "zh" ? "取消" : "Cancel" });
+      const turn = cancel(preview ? /^typecheck / : /^Extension turn /);
+      expect(turn.disabled).toBe(preview);
+      expect(turn.getAttribute("data-tip")).toContain(language === "zh" ? "永久终止" : "permanently terminate");
+      expect(turn.getAttribute("aria-description")).toBe(turn.getAttribute("data-tip"));
+      for (const name of preview ? [/^deps /, /^bunx /] : [/^Native task /, /^Standalone extension /, /^Legacy task /]) {
+        const ordinary = cancel(name);
+        expect(ordinary.getAttribute("data-tip")).toBeNull();
+        expect(ordinary.getAttribute("aria-description")).toBeNull();
+      }
+      if (preview) fireEvent.click(turn);
+    }
+    expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it("searches the task summary separately from current activity and the last response", () => {
+    renderHub(snapshotWith([snapshotAgent({ taskSummary: "Investigate branch protection", assignment: "Reading logs", summary: "Stale checks" })]));
+    const search = screen.getByRole("searchbox", { name: "搜索 Agent" });
+    for (const value of ["branch protection", "Reading logs", "Stale checks"]) {
+      fireEvent.change(search, { target: { value } });
+      expect(screen.getByRole("option", { name: /Lockfile Auditor/ })).toBeTruthy();
+    }
+    fireEvent.change(search, { target: { value: "unrelated" } });
+    expect(screen.queryByRole("option", { name: /Lockfile Auditor/ })).toBeNull();
+  });
+
+  it("steers only the selected live runs, preserving per-target failures and unknown outcomes", async () => {
+    const agents = ["one", "two", "three", "four"].map((id, index) => snapshotAgent({
+      agentId: id as AgentId, displayName: id, generation: (index + 2) as Generation,
+      status: index === 3 ? "idle" : "running", queued: index === 1,
+    }));
+    const command = vi.fn(async (_name, input) => ({ requestId: input.agentId }));
+    const client = { ...mockClient(), command, getState: () => ({ commands: {
+      one: { status: "completed" }, two: { status: "failed", error: { code: "COMMAND_BLOCKED", message: "busy" } },
+      three: { status: "outcome_unknown", reason: "runtime restarted" },
+    } }) } as unknown as StudioClient;
+    renderHub(snapshotWith(agents), { client, runtimeConnected: true, capabilities: hubCapabilities("agent.send") });
+    fireEvent.click(screen.getByRole("button", { name: "多选代理" }));
+    const controls = within(screen.getByRole("dialog"));
+    expect(controls.queryByRole("checkbox", { name: "four" })).toBeNull();
+    fireEvent.click(controls.getByRole("button", { name: "全选匹配项" }));
+    fireEvent.change(controls.getByLabelText("引导消息"), { target: { value: "check again" } });
+    fireEvent.click(controls.getByRole("button", { name: "确认引导 (3)" }));
+    expect(await controls.findByText("结果未知")).toBeTruthy();
+    expect(controls.getByText("失败")).toBeTruthy();
+    expect(controls.getByText(/1\/3 已完成/)).toBeTruthy();
+    expect(command.mock.calls).toEqual(agents.slice(0, 3).map(agent => ["agent.send", {
+      agentId: agent.agentId, expectedGeneration: agent.generation, mode: "steer", text: "check again",
+    }]));
+  });
+
+  it("fences model changes, skips replacement generations and preserves a draft through language switches", async () => {
+    const agents = ["one", "two"].map(id => snapshotAgent({ agentId: id as AgentId, displayName: id, status: "running", canSwitchModel: true }));
+    const command = vi.fn(async () => ({ requestId: "change" }));
+    const client = { ...mockClient(), command, getState: () => ({ commands: { change: { status: "completed" } } }) } as unknown as StudioClient;
+    const page = (language: "zh" | "en", generation = 1) => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+      <AgentHubPage client={client} snapshot={snapshotWith([agents[0]!, { ...agents[1]!, generation: generation as Generation }])}
+        capabilities={hubCapabilities("agent.model.set")} runtime={{ status: "connected", classification: "managed" }} onOpenMain={() => {}} />
+    </PreviewModeProvider></I18nProvider>;
+    const view = render(page("zh"));
+    fireEvent.click(screen.getByRole("button", { name: "多选代理" }));
+    const controls = within(screen.getByRole("dialog"));
+    fireEvent.click(controls.getByRole("button", { name: "全选匹配项" }));
+    fireEvent.click(controls.getByRole("button", { name: "停止当前轮" }));
+    expect(controls.getByText("此 Runtime 不支持所选操作")).toBeTruthy();
+    fireEvent.click(controls.getByRole("button", { name: "切换模型" }));
+    fireEvent.change(controls.getByLabelText("目标模型"), { target: { value: "provider/model:high:fast" } });
+    view.rerender(page("en"));
+    expect((controls.getByLabelText("Target model") as HTMLInputElement).value).toBe("provider/model:high:fast");
+    view.rerender(page("zh", 2));
+    expect(controls.getByText(/运行代次已变更/)).toBeTruthy();
+    fireEvent.click(controls.getByRole("button", { name: "确认切换模型 (1)" }));
+    expect(await controls.findByText("未执行")).toBeTruthy();
+    expect(command.mock.calls).toEqual([["agent.model.set", { agentId: "one", sessionId: "sess-1", expectedGeneration: 1, model: "provider/model:high:fast" }]]);
+  });
+
+  it("keeps preview selections local and supports queued workers", async () => {
+    const client = mockClient();
+    renderHub(undefined, { client, preview: true });
+    fireEvent.click(screen.getByRole("button", { name: "多选代理" }));
+    const controls = within(screen.getByRole("dialog"));
+    fireEvent.click(controls.getByRole("checkbox", { name: "回归代理" }));
+    fireEvent.click(controls.getByRole("button", { name: "停止当前轮" }));
+    fireEvent.click(controls.getByRole("button", { name: "确认停止当前轮 (1)" }));
+    expect(await controls.findByText(/1\/1 已完成/)).toBeTruthy();
+    expect(client.command).not.toHaveBeenCalled();
   });
 
   it("shows persisted parked agents when the live snapshot roster is empty", () => {

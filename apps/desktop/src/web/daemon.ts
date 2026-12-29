@@ -10,7 +10,7 @@ import {
 import { desktopPaths } from "../platform/desktop-paths.js";
 import { desktopText, setDesktopLanguage } from "../desktop-language-shared.js";
 import { serveLocalChannel, type HostCall } from "./local-channel.js";
-import { HostControl, isViewCommand } from "./control.js";
+import { HostControl, isComposerWrite, isViewCommand } from "./control.js";
 import { SharedTerminals } from "./terminals.js";
 import { startWebServer, lanAddresses } from "./server.js";
 import type { WebStatus } from "./shared.js";
@@ -257,8 +257,11 @@ export async function startSharedHost(
           };
         case "bootstrap":
           return (await target()).bootstrap();
-        case "query":
-          return (await target()).query(input, signal);
+        case "query": {
+          const transport = await target();
+          if (isComposerWrite(input.queryName)) control.assert(id, version);
+          return transport.query(input, signal);
+        }
         case "subscribe": {
           const key = contextId ?? "";
           const acceptHistoryChanged = Boolean(

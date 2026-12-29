@@ -20,9 +20,14 @@ export type HubTreeGroup = {
 
 export type Notice = { kind: "ok" | "warn" | "err"; text: string };
 
-export type Modal = { kind: "spawn" } | { kind: "kill"; agentId: string };
+export type Modal = { kind: "spawn" } | {
+  kind: "controls";
+  scope: string;
+  initial?: { action: "stop" | "kill"; target: Pick<HubAgent, "id" | "name" | "generation"> };
+};
 
-export type HubAgent = Pick<StudioAgentSnapshot, "memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"> & {
+export type HubAgent = Pick<StudioAgentSnapshot, "source" | "capabilities" | "queued" | "canSwitchModel" | "todoPlan" | "summary" | "assignment" | "memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"> & {
+  vibeWorker?: boolean;
   peer?: boolean;
   waitingOn?: string[];
   waiters?: Array<{waiter:string; since:number; via:string[]}>;
@@ -64,7 +69,7 @@ export type HubAgent = Pick<StudioAgentSnapshot, "memoryDisabled" | "effectiveMa
   generation: number;
 };
 
-export type HubJob = {
+export type HubJob = Pick<StudioJobSnapshot, "source"> & {
   caption?: string | undefined;
   id: string;
   type: string;

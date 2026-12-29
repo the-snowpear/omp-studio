@@ -1624,6 +1624,39 @@ describe("P1/P2 model-config adapter surfaces", () => {
     });
   });
 
+  test("session storage keeps all role mutations out of both config files", async () => {
+    await withAgentDir(async dir => {
+      const service = createOmpModelsService({ agentDir: dir, getCwd: () => dir });
+      const global = join(dir, "config.yml");
+      const project = join(dir, ".omp", "config.yml");
+      await mkdir(join(dir, ".omp"));
+      await writeFile(global, "modelRoles: { default: acme/global }\n");
+      await writeFile(project, "modelRoles: { default: acme/project }\n");
+      await service.setRoleStorage({ storage: "session" });
+      const before = await readFile(global, "utf8");
+      assert.equal(parseYaml(before).modelRoleStorage, "session");
+      assert.deepEqual(parseYaml(before).modelRoles, { default: "acme/global" });
+      const snapshot = await service.get();
+      assert.equal(snapshot.modelRoleStorage, "session");
+      assert.equal(snapshot.roles.find(role => role.id === "default")?.primary, "acme/project");
+      const projectBefore = await readFile(project, "utf8");
+      const blocked = { code: "UNAVAILABLE" };
+      await assert.rejects(async () => service.setRole({ roleId: "default", selector: "acme/new" }), blocked);
+      await assert.rejects(async () => service.writeRoles({ roles: {} }), blocked);
+      await assert.rejects(async () => service.createRole({ id: "review", name: "Review", selector: "acme/new" }), blocked);
+      await assert.rejects(async () => service.deleteRole({ roleId: "review" }), blocked);
+      await assert.rejects(async () => service.setFallback({ chains: {} }), blocked);
+      await assert.rejects(async () => service.setWebSearch({ routing: { primary: "acme/new", fallbacks: null } }), blocked);
+      assert.equal(await readFile(global, "utf8"), before);
+      assert.equal(await readFile(project, "utf8"), projectBefore);
+      await service.setRoleStorage({ storage: "global" });
+      await writeFile(project, "modelRoleStorage: session\n");
+      assert.equal((await service.get()).modelRoleStorage, "session");
+      await assert.rejects(async () => service.setRole({ roleId: "default", selector: "" }), blocked);
+      assert.deepEqual(parseYaml(await readFile(global, "utf8")).modelRoles, { default: "acme/global" });
+    });
+  });
+
   test("roles can be cleared and assigned when modelRoles is missing or null", async () => {
     await withAgentDir(async (dir, service) => {
       for (const source of ["", "other: true\n", "modelRoles:\n"]) {

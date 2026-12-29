@@ -54,7 +54,8 @@ declare global {
         controlFloatWindow?(input: import("../../desktop/src/floating-windows-shared").FloatWindowControl): Promise<void>;
         onFloatWindow?(listener: (event: import("../../desktop/src/floating-windows-shared").FloatWindowEvent) => void): () => void;
         revealSkillshareToken?(input: { secretId: string; sessionId: string }): Promise<{ ok: boolean; token?: string; name?: string; message?: string }>;
-        attachLiveAudio?(input: { audioId: string; sessionId: string }): Promise<{ ok: boolean; message?: string }>;
+        attachLiveAudio?(input: import("../../desktop/src/live-audio-shared").LiveAudioAttach): Promise<import("../../desktop/src/live-audio-shared").LiveAudioResult>;
+        controlLiveAudio?(input: import("../../desktop/src/live-audio-shared").LiveAudioControl): Promise<import("../../desktop/src/live-audio-shared").LiveAudioResult>;
         attachPrediction?(input: import("@omp-studio/studio-protocol").PredictionChannel): Promise<{ok:boolean;message?:string;channelLost?:true}>;
         predictionInput?(input:{channelId:string;input:Exclude<import("@omp-studio/studio-protocol").PredictionInput,{kind:"import"}>}):Promise<{ok:boolean;message?:string;channelLost?:true}>;
         detachPrediction?(input:{channelId:string}):Promise<{ok:boolean;message?:string}>;

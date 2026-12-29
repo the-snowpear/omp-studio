@@ -64,6 +64,7 @@
 }
 .btw-inline-question { font-size: var(--fs-12); font-weight: var(--fw-medium); }
 .btw-inline-snippet { color: var(--text-3); font-size: var(--fs-11); }
+.btw-inline-delivery { color: var(--text-2); font-size: var(--fs-12); overflow-wrap: anywhere; }
 .btw-inline-state { flex: none; color: var(--text-3); font-size: var(--fs-11); }
 .btw-inline[data-status="running"] .btw-inline-state {
   background: linear-gradient(90deg, var(--text-3) 30%, var(--text) 50%, var(--text-3) 70%);

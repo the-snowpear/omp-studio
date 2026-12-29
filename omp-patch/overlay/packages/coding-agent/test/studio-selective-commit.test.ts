@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
+import type { CommitOutcome } from "../src/commit/selective/apply";
 import { createDraft } from "../src/commit/selective/draft";
 import { ChangeJournal } from "../src/commit/selective/journal";
 import { createCommitPrelude, setCommitPreludeDrafts } from "../src/commit/selective/prelude-definition";
@@ -14,6 +15,8 @@ import {
 	draftFor,
 } from "../src/studio/services/commit-drafts";
 import { Settings } from "../src/config/settings";
+import { applyWorkspaceEdit } from "../src/lsp/edits";
+import { fileToUri } from "../src/lsp/uri";
 import type { AgentSession } from "../src/session/agent-session";
 import { StudioBridgeDispatcher } from "../src/studio/bridge-dispatcher";
 import { StudioSecretsService } from "../src/studio/services/secrets-service";
@@ -191,7 +194,11 @@ describe("native selective commit confirmation", () => {
 		const f = await fixture();
 		const worker = new Worker(new URL("./studio-fixtures/commit-worker.ts", import.meta.url));
 		const commit = (amend: boolean) => {
-			const reply = Promise.withResolvers<{ ok: boolean; message?: string; details?: { amended?: string } }>();
+			const reply = Promise.withResolvers<{
+				ok: boolean;
+				message?: string;
+				details?: { receipt: CommitOutcome };
+			}>();
 			worker.onmessage = event => reply.resolve(event.data);
 			worker.onerror = event => reply.reject(new Error(event.message));
 			worker.postMessage({ cwd: f.root, artifacts: f.artifacts, sessionId: f.session.sessionId, amend });
@@ -205,7 +212,10 @@ describe("native selective commit confirmation", () => {
 			expect(await commit(false)).toMatchObject({ ok: true });
 			const ownHead = (await git(f.root, ["rev-parse", "HEAD"])).trim();
 			await f.write("Child", "file.txt", "header\nchild amendment\nfooter\n");
-			expect(await commit(true)).toMatchObject({ ok: true, details: { amended: ownHead } });
+			expect(await commit(true)).toMatchObject({
+				ok: true,
+				details: { receipt: { amended: ownHead, messageOnly: false } },
+			});
 			expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("2\n");
 			expect(await git(f.root, ["show", "HEAD:file.txt"])).toBe("header\nchild amendment\nfooter\n");
 		} finally {
@@ -249,6 +259,29 @@ describe("native selective commit confirmation", () => {
 		expect(await Bun.file(path.join(f.root, "file.txt")).text()).toContain("foreign");
 	});
 
+	it("previews both sides of an LSP rename and keeps the turn's original snapshots for rewind", async () => {
+		const text = "export const value = 1;\n";
+		const f = await fixture({ "old.ts": text });
+		const oldUri = fileToUri(path.join(f.root, "old.ts"));
+		const newUri = fileToUri(path.join(f.root, "new.ts"));
+		await applyWorkspaceEdit({ documentChanges: [{ kind: "rename", oldUri, newUri }] }, f.root, {
+			recordFileChange: ({ tool, path, before, after }) =>
+				f.journal.recordChange({ agent: "Main", turnEntryId: "rename-turn", tool, path, before, after }),
+		});
+		const draft = await prepare(f);
+		const prepared = await preview(f, draft);
+		expect(prepared.paths.sort()).toEqual(["new.ts", "old.ts"]);
+		await f.service.execute(executeOperation(f, draft, prepared));
+		expect(await git(f.root, ["ls-tree", "--name-only", "HEAD"])).toBe("new.ts\n");
+		expect(await git(f.root, ["show", "HEAD:new.ts"])).toBe(text);
+
+		// Rewind needs the full chain, not a replay starting at the newly committed HEAD.
+		const records = (await f.journal.read()).filter(row => row.turnEntryId === "rename-turn" && row.tool === "lsp");
+		const writes = (name: string) => f.journal.snapshots(records.filter(row => path.basename(row.path) === name));
+		expect(await writes("old.ts")).toEqual([{ agent: "Main", before: text, after: null }]);
+		expect(await writes("new.ts")).toEqual([{ agent: "Main", before: null, after: text }]);
+	});
+
 	it("shares native selection actions with eval, fences stale revisions/HEAD, and preserves CLI automatic rebasing", async () => {
 		const f = await fixture();
 		await shared(f);
@@ -290,10 +323,18 @@ describe("native selective commit confirmation", () => {
 		await git(f.root, ["commit", "-q", "--allow-empty", "-m", "intervening", "--only"]);
 		await expect(f.service.execute(executeOperation(f, draft, prepared))).rejects.toThrow(/HEAD/);
 		const cli = prelude(f);
-		await cli.commit.invoke!(
+		const result = await cli.commit.invoke(
 			{ action: "commit", draft: native.id, subject: "explicit other unit" },
 			{ session: cli.session, toolCallId: "commit-test" },
 		);
+		const { remaining } = (result.details as { receipt: { remaining: { id: string; revision: number } } }).receipt;
+		const next = await f.service.execute({
+			kind: "commit.draft.read",
+			sessionId: f.session.sessionId,
+			draftId: remaining.id,
+			revision: remaining.revision,
+		});
+		expect(next.draft.view.paths.find(file => file.path === "child.txt")?.selected).toBe("all");
 		expect(await git(f.root, ["show", "HEAD:file.txt"])).toBe("header\nforeign\nbase\nfooter\n");
 		expect(await git(f.root, ["ls-tree", "--name-only", "HEAD", "child.txt"])).toBe("");
 		expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("3\n");
@@ -435,6 +476,28 @@ describe("native selective commit confirmation", () => {
 		prepared = await preview(f, draft);
 		await f.service.execute({ ...executeOperation(f, draft, prepared), options: { amend: true } });
 		expect(await git(f.root, ["show", "HEAD:file.txt"])).toBe("amended selective\n");
+		expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("2\n");
+	});
+
+	it("allows eval to reword a Studio commit without turning an empty selection into a confirmed preview", async () => {
+		const f = await fixture();
+		const cli = prelude(f);
+		const amend = (draft: SelectiveCommitDraft) =>
+			cli.commit.invoke(
+				{ action: "commit", draft: draft.view.id, amend: true, subject: "corrected subject" },
+				{ session: cli.session, toolCallId: "reword" },
+			);
+		await expect(amend(await prepare(f))).rejects.toThrow(/not made by this session/);
+		await f.write("Main", "file.txt", "selected\n");
+		const first = await prepare(f);
+		const prepared = await preview(f, first);
+		const committed = await f.service.execute(executeOperation(f, first, prepared));
+		const clean = await prepare(f);
+		await expect(preview(f, clean)).rejects.toThrow(/Nothing to commit/);
+		expect((await amend(clean)).details).toMatchObject({
+			receipt: { amended: committed.sha, messageOnly: true, subject: "corrected subject" },
+		});
+		expect((await git(f.root, ["rev-parse", "HEAD^{tree}"])).trim()).toBe(prepared.tree);
 		expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("2\n");
 	});
 

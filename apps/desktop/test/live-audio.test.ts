@@ -56,3 +56,45 @@ test("a POSIX descriptor naming any other socket is refused before connecting", 
     await assert.rejects(() => withoutDirectory.attach(7, { audioId, sessionId: "s" }), /Invalid audio endpoint/u);
   } finally { await rm(directory, { recursive: true, force: true }); await rm(socketDirectory, { recursive: true, force: true }); }
 });
+
+test("native control authenticates once, excludes PCM and closes the lease with its window", async () => {
+  const directory = await mkdtemp(join(process.platform === "win32" ? tmpdir() : "/tmp", "omp-native-"));
+  const audioId = randomUUID(), token = randomBytes(32).toString("hex");
+  const endpoint = process.platform === "win32" ? `\\\\.\\pipe\\omp-studio-audio-${audioId}` : join(directory, liveAudioSocketName(audioId));
+  const lines: string[] = [];
+  let resolveClose!: () => void;
+  const closed = new Promise<void>(resolve => { resolveClose = resolve; });
+  const server = createServer(socket => {
+    let pending = "";
+    socket.once("close", resolveClose);
+    socket.on("data", data => {
+      pending += data.toString();
+      if (!pending.endsWith("\n")) return;
+      lines.push(pending.trim());
+      pending = "";
+      socket.write("OK" + "\n");
+    });
+  });
+  const files = new RuntimeMediaFiles(new ArtifactLibrary({ profileDirectory: directory }));
+  const manager = new DesktopLiveAudio({ directory: () => directory, files: () => files, socketDirectory: async () => directory });
+  try {
+    await mkdir(join(directory, "audio"));
+    await new Promise<void>(resolve => server.listen(endpoint, resolve));
+    await writeFile(join(directory, "audio", audioId + ".json"), JSON.stringify({ version: 3, audioId, token, endpoint, sessionId: "s", expiresAt: Date.now() + 30000 }));
+    await assert.rejects(() => manager.attach(7, { audioId, sessionId: "s" }), /expired/u);
+    await manager.attach(7, { audioId, sessionId: "s", route: "host" });
+    assert.deepEqual(lines, [token]);
+    const input = { kind: "start", model: "xai/grok-voice-3.0", voice: "eve" };
+    await assert.rejects(() => manager.control(8, { audioId, input }), /this window/u);
+    await assert.rejects(() => manager.chunk(7, { audioId, sequence: 0, bytes: new Float32Array([0]).buffer }), /PCM/u);
+    await manager.control(7, { audioId, input });
+    assert.deepEqual(lines, [token, JSON.stringify(input)]);
+    manager.disposeWindow(7);
+    await closed;
+    await assert.rejects(() => manager.control(7, { audioId, input }), /this window/u);
+  } finally {
+    manager.dispose();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -486,12 +486,19 @@ export interface StudioSessionTelemetry {
 		total: number;
 		cost: number;
 		completedAt: string;
+		contextTokens?: number;
+		contextTokensSource?: "server" | "estimate";
+		server?: { webSearch?: number; webFetch?: number };
 		/** Provider request wall time in milliseconds; absent when unmeasured. */
 		durationMs?: number;
 		/** Output tokens per second over `durationMs`; absent when underivable. */
 		tps?: number;
 	};
 	context: {
+		contextTokensSource?: "server" | "estimate";
+		serverContextTokens?: number;
+		toolSchemasInContext?: boolean;
+		instructionFilesTokens?: number;
 		contextWindow: number;
 		usedTokens: number;
 		percent: number;
@@ -550,6 +557,7 @@ export interface StudioOperatorStateSnapshot extends Pick<
 	activeMode: "normal" | "plan" | "goal" | "vibe" | "precise";
 	approvalMode: "always-ask" | "always-ask-cached" | "write" | "yolo";
 	plan?: PlanState;
+	todoPlan?: import("./services/agent-hub-service").StudioAgentSnapshot["todoPlan"];
 	goal?: {
 		status: "off" | "active" | "paused" | "complete";
 		objective?: string;
@@ -564,8 +572,9 @@ export interface StudioOperatorStateSnapshot extends Pick<
 		condition?: { command: string; until: boolean };
 		evaluatingCondition?: boolean;
 	};
-	fast?: { enabled: boolean; active?: boolean };
+	fast?: { enabled: boolean; active?: boolean; supported?: boolean };
 	prewalk?: { status: "off" | "armed" | "active"; target?: string };
+	modelCatalogRevision?: number;
 	/** Active session model; absent before the first model resolves. */
 	model?: StudioModelState;
 	/** Session-scoped Task subagent model override; absent while inheriting. */

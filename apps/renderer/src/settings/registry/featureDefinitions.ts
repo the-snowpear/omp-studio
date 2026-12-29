@@ -243,8 +243,8 @@ export const FEATURE_SETTINGS_DEFINITIONS: Definition[] = [
     "group": "experimental",
     "zh": "Spotlight 实验",
     "en": "Spotlight experiment",
-    "hint": "使用 Stencil Spotlight 整理工具输出和排序搜索结果，并记录到会话。",
-    "hintEn": "Use Stencil Spotlight to shape tool output and rank search results, recorded in the session."
+    "hint": "使用 Stencil Spotlight 整理工具输出、排序文件和压缩上下文，并记录处理结果。关闭后不再调用 Spotlight。",
+    "hintEn": "Use Stencil Spotlight to shape tool output, rank files and compact context. Results are logged in the session. Turn off to stop Spotlight calls."
   },
   {
     "key": "spotlight.url",

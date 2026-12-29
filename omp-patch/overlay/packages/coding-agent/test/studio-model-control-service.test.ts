@@ -4,6 +4,8 @@ import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { cfgTaskAgentModelOverrides } from "../src/task/settings";
 import { describe, expect, test } from "bun:test";
 import type { Model } from "@oh-my-pi/pi-ai";
+import { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { parseStudioRequest, StudioFrameError } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
 import {
@@ -12,7 +14,13 @@ import {
 } from "@oh-my-pi/pi-coding-agent/studio/services/model-control-service";
 
 function model(id: string, provider = "anthropic"): Model {
-	return { id, provider } as Model;
+	return {
+		...getBundledModel("anthropic", "claude-opus-4-6")!,
+		id,
+		provider,
+		reasoning: true,
+		thinking: { mode: "effort", efforts: [Effort.Low, Effort.Medium, Effort.High] },
+	};
 }
 
 function fixture(
@@ -72,6 +80,7 @@ function fixture(
 	} as unknown as AgentSession;
 	return {
 		service: new StudioModelControlService(session),
+		settings,
 		getCurrent: () => current,
 		getConfigured: () => configured,
 		getSpeed: () => speed,
@@ -98,6 +107,21 @@ describe("StudioModelControlService", () => {
 		expect(getSpeed()).toBe("slow");
 		await service.setModel("anthropic/custom:std");
 		expect(getSpeed()).toBe("std");
+	});
+
+	test("an automatic Plan role follows the session alias with its effort and speed", async () => {
+		const { settings, service, getSpeed, getConfigured } = fixture();
+		settings.setSessionModelPreset({ roles: { smol: "anthropic/claude-sonnet-4-5:high:fast" } });
+		await service.applyForTurn("@smol", undefined, true);
+		expect(getConfigured()).toBe("high");
+		expect(getSpeed()).toBe("fast");
+	});
+
+	test("sending a same-model selector applies its speed and effort without replacing the live model", async () => {
+		const { service, getSpeed, getConfigured } = fixture({ setModelError: new Error("unexpected model switch") });
+		await service.applyForTurn("anthropic/claude-sonnet-4-5:high:fast", undefined, false);
+		expect(getSpeed()).toBe("fast");
+		expect(getConfigured()).toBe("high");
 	});
 
 	test("a queued model speed survives a subsequent thinking edit without affecting the in-flight tier", async () => {
@@ -153,6 +177,17 @@ describe("StudioModelControlService", () => {
 		expect(getCurrent()?.id).toBe("claude-sonnet-4-5");
 		await service.applyPending();
 		expect(getCurrent()?.id).toBe("claude-opus-4-6");
+	});
+
+	test("queued Off shows the minimum effort on a mandatory-thinking model without disturbing the active turn", async () => {
+		const target = model("mandatory");
+		target.thinking = { ...target.thinking!, requiresEffort: true };
+		const { service, getCurrent } = fixture({ streaming: true, available: [target] });
+		expect(await service.setModel("anthropic/mandatory", "off")).toMatchObject({
+			configuredThinking: "off",
+			thinking: "low",
+		});
+		expect(getCurrent()?.id).toBe("claude-sonnet-4-5");
 	});
 
 	test("queues setThinking while compacting until applyPending", async () => {

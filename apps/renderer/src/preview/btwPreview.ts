@@ -114,6 +114,15 @@ export function createBtwPreviewHistory(zh = isZh()) {
   ]);
 }
 
+export const PREVIEW_ASIDE_TOPIC = "demo-working-aside";
+
+/** The first question gets a side answer; the next illustrates an admitted action. */
+export function previewAsideAction(turn: number, zh: boolean) {
+  if (!turn) return;
+  const action = getPreviewBtwSnapshots(zh)[1]!.injection!;
+  return { ...action, id: `${PREVIEW_ASIDE_TOPIC}:${turn}`, state: "sent" as const };
+}
+
 export function previewBtwConversation(
   topicId: string,
   rows: readonly Pick<BtwHistoryTurn, "question" | "answer">[],

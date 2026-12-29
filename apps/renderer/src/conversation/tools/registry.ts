@@ -8,6 +8,7 @@ export type ThinkView = {
   readonly omittedFields?: readonly import("../../content/blockReader").OmittedField[];
   readonly key: string;
   readonly text: string;
+  readonly titles?: true;
   readonly truncated?: boolean;
 };
 

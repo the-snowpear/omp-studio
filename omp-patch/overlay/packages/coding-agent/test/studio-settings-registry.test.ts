@@ -94,6 +94,35 @@ test("Studio exposes nonterminal native metadata including config-only new produ
 	expect(service.read("files").items.every(item => item.tab === "files")).toBe(true);
 });
 
+test("native title, voice, agent, paste and Spotlight settings round-trip without legacy tunnel keys", async () => {
+	const { service, execute } = fixture();
+	const rows = new Map(service.read().items.map(row => [row.id, row]));
+	expect(rows.has("providers.stencilDeltaTunnel")).toBe(false);
+	for (const [id, value] of Object.entries({
+		"spotlight.experiment.find": false,
+		"task.agentSpotlightOverrides": { scout: true, review: false },
+		"task.capEffortAtParent": false,
+		"task.promptCacheFanout": true,
+		"paste.autoFileThreshold": 0,
+		"live.idleStopMinutes": 0,
+		"live.model": "xai/grok-voice-3.0",
+		"tools.agentCursorStyle": "umbra",
+		"providers.deltaTunnel": false,
+		thinkingTitles: true,
+	})) {
+		expect(await execute(write(id, value))).toMatchObject({
+			effectiveValue: value,
+			scopePolicy: "session_or_global",
+		});
+		expect(await execute(clear(id))).toMatchObject({ effectiveValue: rows.get(id)?.effectiveValue });
+	}
+	for (const id of ["auth.broker.extensions", "auth.gateway.extensions", "plugins.doctor.loadExtensions"]) {
+		expect(rows.get(id)).toMatchObject({ defaultValue: false, scopePolicy: "global_only" });
+		await expect(execute(write(id, true))).rejects.toThrow();
+		expect(await execute(write(id, true, "global"))).toMatchObject({ effectiveValue: true });
+	}
+});
+
 test("every native credential is masked, including credentials without ui.secret", async () => {
 	const { settings, service, execute } = fixture();
 	const credentials = orderedSettings().filter(setting => setting.isCredential);

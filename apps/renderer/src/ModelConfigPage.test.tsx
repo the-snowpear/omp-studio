@@ -604,6 +604,73 @@ it("keeps an unavailable role model editable and saves its replacement through t
   await waitFor(() => expect(client.command).toHaveBeenCalledWith("models.roles.set", { roleId: "default", selector: "gateway/kept" }));
 });
 
+it.each([false, true])("edits and restores transcript roles across language changes without writing YAML (preview: %s)", async preview => {
+  window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+  const config: ModelConfigReadModel = {
+    ...readModel(),
+    roles: [{ id: "default", alias: "@default", name: "Default", desc: "", builtin: true, primary: "gateway/kept", scope: "global" }],
+    availableModels: [{ provider: "gateway", id: "kept", selector: "gateway/kept", name: "Kept", reasoning: false }],
+  };
+  const client = fakeClient(PROBE_OK, config);
+  const capabilities = { capabilities: ["runtime.views.workbenchRead", "session.modelRoles.get", "session.modelRoles.set", "session.modelRoles.restore", "session.modelRoleStorage.set"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const inherited = { storage: "global", storageSource: "global", target: "session", preset: "coding", roles: { default: "gateway/kept" }, overrides: {} };
+  client.query.mockImplementation(async name => name === "models.get" ? config : name === "session.modelRoles.get" ? inherited : { agents: [] });
+  vi.mocked(client.subscribe).mockImplementation((scope, listener) => {
+    if (scope.scope === "command") {
+      const result = scope.requestId.endsWith(".restore") ? inherited : { ...inherited, roles: {}, overrides: { default: null } };
+      queueMicrotask(() => listener({ kind: "command.receipt", receipt: { requestId: scope.requestId, status: "completed", result: { result } } } as unknown as ClientEvent));
+    }
+    return () => {};
+  });
+  const page = (lang: "zh" | "en") => <I18nProvider forcedLanguage={lang}><PreviewModeProvider switchEnabled>
+    <ModelConfigPage client={client} sessionId="one" runtimeAvailable capabilities={capabilities} />
+  </PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(await screen.findByRole("tab", { name: /角色/ }));
+  if (preview) fireEvent.click(await screen.findByRole("button", { name: "仅此会话" }));
+  else {
+    expect(await screen.findByText(/使用预设 coding/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "全局", pressed: true })).toBeTruthy();
+  }
+  const row = (await screen.findByRole("button", { name: "编辑 Default" })).closest(".role-row") as HTMLElement;
+  fireEvent.click(within(row).getByRole("button", { name: "主模型" }));
+  fireEvent.click(await screen.findByRole("option", { name: /自动选择/ }));
+  await screen.findByRole("button", { name: "恢复 Default 的继承值" });
+  view.rerender(page("en"));
+  expect(screen.getByRole("button", { name: "Restore inherited Default assignment" })).toBeTruthy();
+  view.rerender(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "恢复 Default 的继承值" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "恢复 Default 的继承值" })).toBeNull());
+  if (preview) {
+    expect(client.query).not.toHaveBeenCalled();
+    expect(client.command).not.toHaveBeenCalled();
+  } else {
+    expect(client.command.mock.calls).toEqual([
+      ["session.modelRoles.set", { sessionId: "one", roles: { default: null } }],
+      ["session.modelRoles.restore", { sessionId: "one", roleId: "default" }],
+    ]);
+    expect(config.roles[0]?.primary).toBe("gateway/kept");
+  }
+});
+
+it("does not reuse a previous transcript's roles on a legacy Runtime or write session values to global YAML", async () => {
+  const config = { ...readModel(), modelRoleStorage: "session" as const,
+    roles: [{ id: "default", alias: "@default", name: "Default", desc: "", builtin: true, primary: "", scope: "global" as const }] };
+  const client = fakeClient(PROBE_OK, config);
+  const capabilities = { capabilities: ["runtime.views.workbenchRead", "session.modelRoles.get", "session.modelRoles.set"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const old = Promise.withResolvers<unknown>();
+  client.query.mockImplementation(async name => name === "models.get" ? config : name === "session.modelRoles.get" ? old.promise : { agents: [] });
+  const view = render(<ModelConfigPage client={client} sessionId="one" runtimeAvailable capabilities={capabilities} />);
+  fireEvent.click(document.getElementById("mcTabRoles")!);
+  await waitFor(() => expect(client.query).toHaveBeenCalledWith("session.modelRoles.get", { sessionId: "one" }));
+  view.rerender(<ModelConfigPage client={client} sessionId="two" runtimeAvailable />);
+  await act(async () => { old.resolve({ storage: "session", target: "session", overrides: { default: "private/one" }, roles: { default: "private/one" } }); });
+  expect((await screen.findByRole("button", { name: "主模型" })).hasAttribute("disabled")).toBe(true);
+  expect(screen.queryByText(/private\/one/)).toBeNull();
+  expect(client.query.mock.calls.filter(([name]) => name === "session.modelRoles.get")).toHaveLength(1);
+  expect(client.command).not.toHaveBeenCalled();
+});
+
 it("clears an explicit role assignment to native auto-selection", async () => {
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const config: ModelConfigReadModel = {
@@ -700,6 +767,8 @@ it("manages search credentials only in the provider library and keeps preview lo
   const client = fakeClient();
   render(<PreviewModeProvider switchEnabled><ModelConfigPage client={client} /></PreviewModeProvider>);
   fireEvent.click(await screen.findByRole("tab", { name: /网络搜索/ }));
+  // Wait for the tab's lazy chunk before starting the DOM query's timeout.
+  await act(async () => { await import("./models/WebSearchPanel"); });
   const providerName = await screen.findByText("Exa", { selector: ".wsx-pool-row .wsx-provider-name" });
   expect(screen.queryByText("搜索凭据")).toBeNull();
   const row = providerName.closest(".wsx-pool-row") as HTMLElement;

@@ -62,6 +62,10 @@ export type SessionPortabilityOperation =
 			customInstructions?: string;
 	  }
 	| {
+			kind: "session.handoff.local.save";
+			sessionId: string;
+	  }
+	| {
 			kind: "session.handoff.local.commit";
 			sessionId: string;
 			brief: string;
@@ -115,6 +119,9 @@ export interface SessionPortabilityResultMap {
 		silent: boolean;
 	};
 	"session.handoff.local.prepare": LocalHandoffBrief;
+	"session.handoff.local.save": {
+		savedPath: string;
+	};
 	"session.handoff.local.commit": {
 		handedOff: true;
 		sessionId: string;
@@ -141,6 +148,7 @@ export interface SessionPortabilityResultMap {
 export const SESSION_PORTABILITY_KINDS = [
 	"session.move",
 	"session.handoff.local.prepare",
+	"session.handoff.local.save",
 	"session.handoff.local.commit",
 	"session.portability.pack",
 	"session.portability.anonymize",

@@ -4,7 +4,7 @@
  * page and must not be written through to Host commands.
  */
 
-import type { AgentPeersResult, JobActionsView, JobInspection, JobWidgetView, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import type { AgentPeersResult, JobActionsView, JobInspection, JobWidgetView, StudioAgentSnapshot, StudioJobSnapshot } from "@omp-studio/studio-protocol";
 import { isZh } from "./i18n";
 
 export type PreviewTool = { name: string; args?: string };
@@ -20,7 +20,7 @@ export type PreviewMetrics = {
   contextWindow?: number | null;
 };
 
-export type PreviewAgent = Pick<StudioAgentSnapshot, "memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"> & {
+export type PreviewAgent = Pick<StudioAgentSnapshot, "queued" | "todoPlan" | "memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"> & {
   id: string;
   name: string;
   kind: string;
@@ -47,11 +47,12 @@ export type PreviewAgent = Pick<StudioAgentSnapshot, "memoryDisabled" | "effecti
   lastActivity: number;
   hasTranscript?: boolean;
   waitingPrompt?: string;
+  vibeWorker?: boolean;
   stage?: string;
   completionPercent?: number;
 };
 
-export type PreviewJob = {
+export type PreviewJob = Pick<StudioJobSnapshot, "source"> & {
   id: string;
   type: string;
   status: "queued" | "running" | "completed" | "failed" | "cancelled";
@@ -69,6 +70,7 @@ export type PreviewJob = {
 };
 
 export type PreviewMain = {
+  todoPlan: NonNullable<StudioAgentSnapshot["todoPlan"]>;
   name: string;
   statusText: string;
   task: string;
@@ -231,6 +233,11 @@ export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
     main: {
       name: zh ? "主对话" : "Main conversation",
       statusText: "Running Tool · Bash",
+      todoPlan: { truncated: false, phases: [{ name: zh ? "验证" : "Verification", tasks: [
+        { content: zh ? "检查依赖变更" : "Review dependency changes", status: "completed" },
+        { content: zh ? "运行类型检查" : "Run type checks", status: "in_progress" },
+        { content: zh ? "复核回归结果" : "Review regression results", status: "pending" },
+      ] }] },
       task: zh ? "整理上游同步文档并验证类型检查" : "Organize upstream sync docs and run typecheck",
       model: "gemini-3.6-flash",
       durationMs: 372000,
@@ -240,6 +247,10 @@ export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
       {
         id: "agent-019fcb01", name: zh ? "deps 子 Agent" : "deps subagent", kind: "sub", parentId: "main",
         memoryDisabled: true, effectiveMaxEffort: "high", peerMessagingEnabled: false,
+        todoPlan: { truncated: false, phases: [{ name: zh ? "依赖审计" : "Dependency audit", tasks: [
+          { content: zh ? "检查锁文件" : "Check the lockfile", status: "completed" },
+          { content: zh ? "比对类型签名" : "Compare type signatures", status: "in_progress" },
+        ] }] },
         status: "running", activity: "thinking",
         task: zh ? "审计 @earendil-works/pi-* 0.82.1 变更，确认 mermaid 类型签名" : "Audit @earendil-works/pi-* 0.82.1 changes and verify mermaid type signatures",
         currentTool: { name: "Grep", args: '"pi-core" in package-lock.json' },
@@ -247,7 +258,7 @@ export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
         modelRole: "@smol", resolvedModel: "gemini-3.6-flash",
         metrics: { cost: 0.51, durationMs: 167000, durationKind: "active", requests: 9, tools: 14, tokens: 12600, contextTokens: 31200, contextWindow: 128000 },
         children: ["agent-019fcb20"], ircUnread: 2, createdAt: ago(812), lastActivity: ago(3), hasTranscript: true,
-        stage: zh ? "对比 pi-mermaid 类型签名" : "Diffing pi-mermaid type signatures", completionPercent: 55,
+        vibeWorker: true, stage: zh ? "对比 pi-mermaid 类型签名" : "Diffing pi-mermaid type signatures", completionPercent: 55,
       },
       {
         id: "agent-019fcb17", name: zh ? "preview 子 Agent" : "preview subagent", kind: "sub", parentId: "main",
@@ -310,6 +321,11 @@ export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
         children: [], createdAt: ago(1240), lastActivity: ago(1195), hasTranscript: true,
       },
       {
+        id: "agent-019fcb36", name: zh ? "回归代理" : "Regression worker", kind: "sub", parentId: "main",
+        status: "running", queued: true, activity: "queued", children: [], createdAt: ago(12), lastActivity: ago(12),
+        task: zh ? "等待执行 Windows 回归测试" : "Run Windows regression tests", resolvedModel: "gpt-5-mini",
+      },
+      {
         id: "advisor-019fab10", name: "advisor", kind: "advisor", parentId: "main",
         status: "idle", activity: "review",
         task: zh ? "架构顾问：评审 session 存储层重构方案的风险点" : "Architecture advisor: review risks of the session storage refactor",
@@ -327,8 +343,8 @@ export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
       { id: "agent-019fcb17" },
     ],
     jobs: [
-      { id: "job-80", type: "task", status: "running", label: zh ? "deps 子 Agent · 审计 pi-* 0.82.1" : "deps subagent · audit pi-* 0.82.1", durationMs: 167000, ownerId: "main", agentId: "agent-019fcb01", stage: zh ? "对比 pi-mermaid 类型签名" : "Diffing pi-mermaid type signatures", completionPercent: 55 },
-      { id: "job-82", type: "task", status: "running", label: zh ? "typecheck 子 Agent · 类型与 CI 检查" : "typecheck subagent · types & CI check", durationMs: 96000, ownerId: "agent-019fcb01", agentId: "agent-019fcb20", stage: zh ? "观察原生 CI 步骤" : "Watching native CI steps", actions: previewActionsWatch() },
+      { id: "job-80", type: "task", source: "native", status: "running", label: zh ? "deps 子 Agent · 审计 pi-* 0.82.1" : "deps subagent · audit pi-* 0.82.1", durationMs: 167000, ownerId: "main", agentId: "agent-019fcb01", stage: zh ? "对比 pi-mermaid 类型签名" : "Diffing pi-mermaid type signatures", completionPercent: 55 },
+      { id: "job-82", type: "task", source: "extension", status: "running", label: zh ? "typecheck 扩展代理 · 类型与 CI 检查" : "typecheck extension agent · types & CI check", durationMs: 96000, ownerId: "agent-019fcb01", agentId: "agent-019fcb20", stage: zh ? "观察原生 CI 步骤" : "Watching native CI steps", actions: previewActionsWatch() },
       { id: "job-91", type: "bash", status: "running", label: "bunx tsc --noEmit", durationMs: 24000, ownerId: "agent-019fcb20", widget: previewTypecheckWidget(now) },
       { id: "job-87", type: "task", status: "failed", label: zh ? "eslint . 全量扫描" : "Full eslint . scan", durationMs: 31000, ownerId: "agent-019fcb55", errorText: zh ? "ESLint exited with code 2 · .eslintrc 合并冲突" : "ESLint exited with code 2 · .eslintrc merge conflict" },
       { id: "job-83", type: "bash", status: "completed", label: "grep -rn \"pi-core\" package-lock.json", durationMs: 4200, ownerId: "agent-019fcb01", resultText: "4 matches in 2 files" },

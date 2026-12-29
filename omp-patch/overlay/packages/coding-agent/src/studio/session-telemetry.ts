@@ -50,9 +50,12 @@ export interface StudioTelemetrySessionPort {
 		aiu?: AiuTotals;
 		editRejections?: Record<string, number>;
 	};
+	readonly model?: { readonly toolSchemasInContext?: boolean } | undefined;
+	getServerManagedOccupancy?(): { tokens: number; anchorMessage: { usage: { contextTokens?: number } } } | undefined;
 	getContextBreakdown():
 		| {
 				contextWindow: number;
+				instructionFilesTokens?: number;
 				anchored: boolean;
 				usedTokens: number;
 				systemPromptTokens: number;
@@ -88,6 +91,9 @@ interface TelemetryUsageShape {
 		reasoningTokens?: number;
 		cacheRead?: number;
 		cacheWrite?: number;
+		contextTokens?: number;
+		contextTokensSource?: "server" | "estimate";
+		server?: { webSearch?: number; webFetch?: number };
 		totalTokens?: number;
 		cost?: { total?: number };
 	};
@@ -200,6 +206,56 @@ function usageBreakdown(entries: readonly SessionEntry[] | undefined): UsageBrea
 	};
 }
 
+/** Share one native occupancy sample between live telemetry and the inspector. Never infer occupancy from billing. */
+export function readStudioContext(
+	session: Pick<StudioTelemetrySessionPort, "model" | "getContextBreakdown" | "getServerManagedOccupancy">,
+) {
+	const local = session.getContextBreakdown?.();
+	if (!local || !Number.isFinite(local.contextWindow) || local.contextWindow <= 0) return null;
+	const occupancy = session.getServerManagedOccupancy?.();
+	const contextWindow = Math.max(1, safeNonNegativeInteger(local.contextWindow));
+	const usedTokens = safeNonNegativeInteger(occupancy?.tokens ?? local.usedTokens);
+	return {
+		contextWindow,
+		usedTokens,
+		percent: (usedTokens / contextWindow) * 100,
+		anchored: !!occupancy || local.anchored === true,
+		contextTokensSource: occupancy ? ("server" as const) : ("estimate" as const),
+		...(occupancy ? { serverContextTokens: occupancy.anchorMessage.usage.contextTokens } : {}),
+		...(session.model?.toolSchemasInContext === false ? { toolSchemasInContext: false } : {}),
+		// The server reports only the total. Categories remain local attribution weights.
+		systemPromptTokens: safeNonNegativeInteger(local.systemPromptTokens),
+		systemContextTokens: safeNonNegativeInteger(local.systemContextTokens),
+		instructionFilesTokens: safeNonNegativeInteger(local.instructionFilesTokens ?? 0),
+		systemToolsTokens: safeNonNegativeInteger(local.systemToolsTokens),
+		skillsTokens: safeNonNegativeInteger(local.skillsTokens),
+		messagesTokens: safeNonNegativeInteger(local.messagesTokens),
+	};
+}
+
+export function latestCompletedAssistant(messages: readonly unknown[]): TelemetryUsageShape | undefined {
+	// No array copy or transcript-wide aggregation on the hot path.
+	for (let index = messages.length - 1; index >= 0; index--) {
+		const message = messages[index] as TelemetryUsageShape | undefined;
+		if (
+			message?.role === "assistant" &&
+			message.stopReason !== "aborted" &&
+			message.stopReason !== "error" &&
+			message.usage?.cost?.total !== undefined
+		)
+			return message;
+	}
+}
+
+export function serverToolUsage(usage: TelemetryUsageShape["usage"]) {
+	const server = usage?.server;
+	if (server?.webSearch === undefined && server?.webFetch === undefined) return undefined;
+	return {
+		...(server.webSearch === undefined ? {} : { webSearch: safeNonNegativeInteger(server.webSearch) }),
+		...(server.webFetch === undefined ? {} : { webFetch: safeNonNegativeInteger(server.webFetch) }),
+	};
+}
+
 export function buildStudioSessionTelemetry(input: BuildStudioSessionTelemetryInput): StudioSessionTelemetry {
 	const session = input.session;
 	const stats =
@@ -209,16 +265,8 @@ export function buildStudioSessionTelemetry(input: BuildStudioSessionTelemetryIn
 					tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 					cost: 0,
 				};
-	// Both calls walk the context: `getSessionStats` ends in `getContextUsage()`,
-	// which is `getContextBreakdown()` again (session/session-stats.ts). The
-	// breakdown cannot be hoisted out of the duplication from here — the upstream
-	// `getSessionStats()` takes no arguments and its `contextUsage` carries only
-	// tokens/window/percent, not the per-category fields this telemetry reports.
-	// Removing the second walk means changing an upstream signature, which is a
-	// seam change, not an overlay one.
-	const context = typeof session.getContextBreakdown === "function" ? session.getContextBreakdown() : undefined;
+	const context = readStudioContext(session);
 	const tokens = stats.tokens;
-	const contextKnown = context !== undefined && Number.isFinite(context.contextWindow) && context.contextWindow > 0;
 	const { retryAiu, ...breakdown } = usageBreakdown(session.sessionManager?.getEntriesView?.());
 	const credits = stats.aiu && copilotCredits(stats.aiu, session.sessionManager?.getUsageStatistics?.(), retryAiu);
 	const telemetry: StudioSessionTelemetry = {
@@ -246,43 +294,16 @@ export function buildStudioSessionTelemetry(input: BuildStudioSessionTelemetryIn
 			total: finiteNonNegative(tokens.total),
 			cost: finiteNonNegative(stats.cost),
 		},
-		context: contextKnown
-			? {
-					contextWindow: Math.max(1, safeNonNegativeInteger(context.contextWindow)),
-					usedTokens: safeNonNegativeInteger(context.usedTokens),
-					percent:
-						context.contextWindow > 0 ? finiteNonNegative((context.usedTokens / context.contextWindow) * 100) : 0,
-					anchored: context.anchored === true,
-					systemPromptTokens: safeNonNegativeInteger(context.systemPromptTokens),
-					systemContextTokens: safeNonNegativeInteger(context.systemContextTokens),
-					systemToolsTokens: safeNonNegativeInteger(context.systemToolsTokens),
-					skillsTokens: safeNonNegativeInteger(context.skillsTokens),
-					messagesTokens: safeNonNegativeInteger(context.messagesTokens),
-				}
-			: null,
-		...(contextKnown ? {} : { unavailableReason: "model_context_unknown" as const }),
+		context,
+		...(context ? {} : { unavailableReason: "model_context_unknown" as const }),
 	};
 	const rawMessages = session.messages;
 	const messages = (Array.isArray(rawMessages) ? rawMessages : []) as TelemetryUsageShape[];
-	// Scan backwards in place. Copying and reversing the whole message array to
-	// find one message costs an allocation proportional to the session on every
-	// rebuild, and rebuilds run on every message/turn/compaction terminal.
-	let assistant: TelemetryUsageShape | undefined;
-	for (let index = messages.length - 1; index >= 0; index--) {
-		const message = messages[index];
-		if (
-			message !== undefined &&
-			message.role === "assistant" &&
-			message.stopReason !== "aborted" &&
-			message.stopReason !== "error" &&
-			message.usage?.cost?.total !== undefined
-		) {
-			assistant = message;
-			break;
-		}
-	}
+	const assistant = latestCompletedAssistant(messages);
 	if (assistant?.usage) {
 		const usage = assistant.usage;
+		const contextTokens = safeNonNegativeInteger(usage.contextTokens ?? 0);
+		const server = serverToolUsage(usage);
 		const end =
 			assistant.completedAt ??
 			(typeof assistant.timestamp === "number" && Number.isFinite(assistant.duration) && assistant.duration! >= 0
@@ -309,6 +330,8 @@ export function buildStudioSessionTelemetry(input: BuildStudioSessionTelemetryIn
 				? Number((outputTokens / (durationMs / 1000)).toFixed(1))
 				: undefined;
 		telemetry.lastCompletedTurn = {
+			...(contextTokens > 0 ? { contextTokens, contextTokensSource: usage.contextTokensSource ?? "server" } : {}),
+			...(server ? { server } : {}),
 			input: usageValue(usage.input),
 			output: usageValue(usage.output),
 			reasoning: usageValue(usage.reasoningTokens),

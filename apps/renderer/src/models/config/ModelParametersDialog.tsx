@@ -46,6 +46,17 @@ function SharedRequestFields({ draft, inherited, onChange, facts, extraBodySuppo
   return <>
     <ModelCompatControl label={zh ? "要求包含思考内容" : "Requires thinking presence"} value={draft.requiresThinkingPresence} onChange={requiresThinkingPresence => onChange({ requiresThinkingPresence })} />
     <ModelCompatControl label={zh ? "扩展缓存 TTL Beta" : "Extended cache TTL beta"} value={draft.extendedCacheTtlBeta} onChange={extendedCacheTtlBeta => onChange({ extendedCacheTtlBeta })} />
+    <ModelCompatControl label={zh ? "加密推理轨迹（SubQ）" : "Encrypted reasoning trace (SubQ)"} value={draft.encryptedReasoningTrace} onChange={encryptedReasoningTrace => onChange({ encryptedReasoningTrace })} />
+    <div className="field">
+      <label htmlFor={`${id}-cache`}>{zh ? "旁路请求缓存" : "Side-turn cache"}</label>
+      <AppSelect id={`${id}-cache`} className="select" value={draft.sideTurnCache}
+        onChange={event => onChange({ sideTurnCache: event.target.value as SharedModelForm["sideTurnCache"] })}>
+        <option value="">{t("common.inherit")}</option>
+        <option value="always">{zh ? "始终复用" : "Always reuse"}</option>
+        <option value="turn-end">{zh ? "仅在轮次结束时" : "At turn end only"}</option>
+        <option value="never">{zh ? "从不复用" : "Never reuse"}</option>
+      </AppSelect>
+    </div>
     <NativeTransportFacts facts={facts} />
     <ModelCompatControl label={zh ? "有状态 Responses（Responses API）" : "Stateful Responses (Responses API)"} value={draft.statefulResponses} onChange={statefulResponses => onChange({ statefulResponses })} />
     <ModelCompatControl label={zh ? "优先使用 WebSockets" : "Prefer WebSockets"} value={draft.preferWebsockets} onChange={preferWebsockets => onChange({ preferWebsockets })} />

@@ -11,6 +11,10 @@
   color: var(--amber);
   font-size: var(--fs-12);
 }
+.large-paste-notice span { min-width: 0; overflow-wrap: anywhere; }
+.large-paste-notice bdi { font-weight: 600; color: var(--text); }
+.large-paste-menu .modal-foot { flex-wrap: wrap; gap: var(--sp-8); }
+.large-paste-menu .modal-foot button { margin-left: auto; }
 .large-paste-options { display: grid; gap: var(--sp-6); padding: var(--sp-12); }
 .large-paste-options > button {
   display: flex;

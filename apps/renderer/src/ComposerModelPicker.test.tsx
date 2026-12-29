@@ -6,6 +6,8 @@ import type { StudioSpeed } from "@omp-studio/studio-protocol";
 import { contractFixtures } from "@omp-studio/testkit";
 import { ComposerModelMenu, ComposerModelPicker } from "./ComposerModelPicker";
 import { ComposerSpeedControl } from "./composer/ComposerSpeedControl";
+import { useTurnSettings } from "./composer/turnSettings";
+import { bindConnectionReads } from "./conversationWorkspace/projectReads";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
@@ -59,6 +61,102 @@ it.each([
   view.rerender(menu("en"));
   expect(option.textContent).toContain("Off · low · high");
   expect(input.value).toBe(selector);
+});
+
+it("keeps an empty session selectable and shows models as providers land without resetting its search", async () => {
+  const data = { ...createPreviewModelConfig(false), roles: [], providers: [] };
+  const row = { provider: "test", id: "nested/reasoner", selector: "test/nested/reasoner", name: "Reasoner", reasoning: true,
+    thinkingConfig: { mode: "effort" as const, requiresEffort: true, efforts: ["minimal", "high"] as const } };
+  let landed = false;
+  const query = vi.fn(async () => ({ ...data, availableModels: landed ? [row] : [] }));
+  const client = { query } as unknown as StudioClient;
+  const onOpenModels = vi.fn();
+  const { model: _model, ...snapshot } = contractFixtures.bootstrap.snapshot!;
+  const page = (revision: number) => <I18nProvider forcedLanguage="en"><PreviewModeProvider>
+    <ComposerModelPicker busy={false} preview={false} client={client} snapshot={{ ...snapshot, modelCatalogRevision: revision }}
+      can={() => true} onRun={vi.fn()} onOpenModels={onOpenModels} />
+  </PreviewModeProvider></I18nProvider>;
+  const view = render(page(0));
+  await act(async () => {});
+  fireEvent.click(screen.getByText("No model selected"));
+  expect(screen.getByText("Open Model Config")).toBeTruthy();
+  expect(screen.getByText(/apply when you send your next message/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /More models/i }));
+  const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Search models" });
+  fireEvent.change(input, { target: { value: "nested/reasoner" } });
+  landed = true;
+  view.rerender(page(1));
+  const option = await screen.findByRole("option", { name: /test\/nested\/reasoner/ });
+  expect(input.value).toBe("nested/reasoner");
+  expect(option.textContent).toContain("minimal · high");
+  expect(option.textContent).not.toContain("Off");
+  fireEvent.click(screen.getByText("Open Model Config"));
+  expect(onOpenModels).toHaveBeenCalledOnce();
+});
+
+it.each(["session", "global"])("shows the effective %s Plan role and leaves automatic model and effort to Runtime", async target => {
+  const source = createPreviewModelConfig(false);
+  const model = (id: string) => ({ id, provider: "test", selector: `test/${id}`, name: id, reasoning: true });
+  const plan = { ...source.roles[0]!, id: "plan", alias: "@plan", primary: "test/shared", thinking: "low" };
+  const catalog = { ...source, roles: [plan], availableModels: [model("shared"), model("private"), model("current")] };
+  const pending = Promise.withResolvers<unknown>();
+  const query = vi.fn(async (name: string) => name === "session.modelRoles.get" ? pending.promise : catalog);
+  const client = { query, subscribe: () => () => {} } as unknown as StudioClient;
+  bindConnectionReads(client, client);
+  const snapshot = { ...contractFixtures.bootstrap.snapshot!, model: model("current") };
+  const submit = vi.fn();
+  function Composer({ legacy = false }: { legacy?: boolean }) {
+    const turn = useTurnSettings(null, snapshot.sessionId, "draft", undefined, "plan");
+    return <>
+      <ComposerModelPicker client={client} workspaceId="project" snapshot={snapshot} preview={false} busy={false}
+        can={id => !legacy || id !== "session.modelRoles.get"} onRun={vi.fn()} planSelected={turn.planSelected}
+        draftEditable draftPreset={turn.manual} onDraftPresetChange={turn.change} onPlanModel={turn.receivePlan} />
+      <button onClick={() => submit(turn.freeze("plan"))}>Send</button>
+    </>;
+  }
+  const page = (legacy = false) => <I18nProvider forcedLanguage="en"><Composer legacy={legacy} /></I18nProvider>;
+  const view = render(page());
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  const picker = screen.getByRole("button", { name: "Select Model" });
+  await act(async () => {});
+  expect(query).toHaveBeenCalledWith("session.modelRoles.get", { sessionId: snapshot.sessionId });
+  expect(picker.textContent).toBe("current");
+  send();
+  expect(submit).toHaveBeenLastCalledWith({ mode: "plan", manual: false });
+  const roles = target === "session" ? { plan: "test/private:high" } : { plan: "@planner", planner: "test/private:high" };
+  await act(async () => { pending.resolve({ target, roles, overrides: {} }); });
+  expect(picker.textContent).toBe("private");
+  const effort = screen.getByRole("button", { name: "Reasoning Effort" });
+  expect(effort.textContent).toBe("High");
+  send();
+  expect(submit).toHaveBeenLastCalledWith({ mode: "plan", manual: false });
+  fireEvent.click(effort);
+  fireEvent.keyDown(screen.getByRole("slider"), { key: "ArrowLeft" });
+  fireEvent.keyDown(window, { key: "Escape" });
+  send();
+  expect(submit).toHaveBeenLastCalledWith({ mode: "plan", manual: false, thinking: "medium" });
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /@plan\b.*private/ }));
+  send();
+  expect(submit).toHaveBeenLastCalledWith({ mode: "plan", manual: true, model: "test/private", thinking: "high" });
+  fireEvent.click(picker);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Restore automatic selection" }));
+  await act(async () => {});
+
+  const cold = { query: () => new Promise(() => {}) } as unknown as StudioClient;
+  bindConnectionReads(cold, client);
+  const draft = render(<I18nProvider forcedLanguage="en"><ComposerModelPicker client={cold} workspaceId="project" preview={false}
+    draftEditable planSelected busy={false} can={() => false} onRun={vi.fn()} /></I18nProvider>);
+  expect(draft.container.textContent).toContain("shared");
+  expect(draft.container.textContent).not.toContain("private");
+  draft.unmount();
+  query.mockClear();
+  view.rerender(page(true));
+  await act(async () => {});
+  expect(query).not.toHaveBeenCalledWith("session.modelRoles.get", expect.anything());
+  expect(picker.textContent).toBe("shared");
+  send();
+  expect(submit).toHaveBeenLastCalledWith({ mode: "plan", manual: false, model: "test/shared", thinking: "low" });
 });
 
 it("typed and pasted model selectors honor literal IDs before speed and thinking suffixes", () => {

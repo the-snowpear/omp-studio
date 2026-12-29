@@ -10,6 +10,7 @@ const CONFIRM_MODES = new Set<InputConfirmationMode>(["off", "double", "confirm"
 function validPreferenceValue<K extends keyof InputPreferences>(key: K, value: unknown): value is InputPreferences[K] {
   switch (key) {
     case "paste.largeMenuThreshold":
+    case "paste.autoFileThreshold":
       return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
     case "tools.approvalKeys":
       return value === "default" || value === "strict";
@@ -29,6 +30,7 @@ export async function readInputPreferences(cwd?: string): Promise<InputPreferenc
   if (cwd) paths.push(join(getProjectConfigDir(cwd), "config.yml"));
   const result: InputPreferences = {
     "paste.largeMenuThreshold": 100,
+    "paste.autoFileThreshold": 2000,
     "tools.approvalKeys": "default",
     "input.confirmClear": "off",
     "input.confirmExit": "off",

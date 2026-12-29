@@ -100,11 +100,11 @@ export function AgentInspector({ row, rows, lane, now, actions, marks = true, on
       available={modelContext.online && modelContext.viewingLive && !missingCap(modelContext.capabilities, "agent.peers.list")} visible={visible} /> : null}
     <div className="ad-ins-actions">
       {confirming
-        ? <div className="ad-confirm" role="alertdialog" aria-label={d("stop")}>
-          <p>{d("stopConfirm", { name: confirming.name })}</p>
+        ? <div className="ad-confirm" role="alertdialog" aria-label={zh ? "终止代理" : "Kill agent"}>
+          <p>{zh ? `终止「${confirming.name}」及其运行任务？排队消息不会将其重启。` : `Kill ${confirming.name} and its running task? Queued messages will not restart it.`}</p>
           <div>
-            <button type="button" className="btn small danger solid" disabled={!caps.kill || actions.busy === row.id} data-tip={caps.killWhy ?? undefined}
-              onClick={() => { void actions.run("kill", confirming).then(() => setConfirming(null)); }}>{d("stop")}</button>
+            <button type="button" className="btn small danger solid" disabled={!caps.kill || actions.busy === row.id || confirming.agent.generation !== row.agent.generation} data-tip={caps.killWhy ?? undefined}
+              onClick={() => { void actions.run("kill", confirming).then(() => setConfirming(null)); }}>{zh ? "终止代理" : "Kill agent"}</button>
             <button type="button" className="btn small" autoFocus onClick={() => setConfirming(null)}>{d("cancel")}</button>
           </div>
         </div>
@@ -120,10 +120,10 @@ export function AgentInspector({ row, rows, lane, now, actions, marks = true, on
             ? <button type="button" className="btn small" disabled={!caps.revive || actions.busy === row.id} data-tip={caps.reviveWhy ?? undefined}
               onClick={() => { void actions.run("revive", row); }}><Icon name="refresh" extra="sm" />{d("revive")}</button>
             : !row.main && row.tone !== "stopped" ? <button type="button" className="btn small danger" disabled={!caps.kill || actions.busy === row.id}
-              data-tip={caps.killWhy ?? undefined} onClick={() => setConfirming(row)}><Icon name="stop" extra="sm" />{d("stop")}</button> : null}
+              data-tip={caps.killWhy ?? undefined} onClick={() => setConfirming(row)}><Icon name="stop" extra="sm" />{zh ? "终止代理" : "Kill agent"}</button> : null}
         </>}
       {locateMissing ? <p className="ad-ins-note" role="status">{d("locateMissing")}</p> : null}
-      {notice ? <p className="ad-ins-note" data-kind={notice.kind} role="status">{notice.detail || d(notice.key, notice.params)}</p> : null}
+      {notice ? <p className="ad-ins-note" data-kind={notice.kind} role="status">{notice.detail || (notice.key === "stopRequested" ? zh ? `已终止 ${row.name}` : `Killed ${row.name}` : d(notice.key, notice.params))}</p> : null}
     </div>
 
     {!row.main && modelContext ? <section className="ad-ins-section"><AgentModelDetails client={modelContext.client} sessionId={modelContext.sessionId} agentId={row.id} available={modelContext.online && modelContext.viewingLive} capabilities={modelContext.capabilities} running={row.tone === "running"} previewModel={row.model} previewSaved={row.agent.status === "parked"} /></section> : null}

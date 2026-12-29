@@ -9,6 +9,8 @@ export interface RuntimeQueueEntry {
   editable: boolean;
 }
 export interface RuntimeQueueResult {
+  /** Only a successful removal of a still-pending submission in this session. */
+  removedClientSubmissionId?: string;
   compactionMode?: "normal" | "handoff";
   compactionError?: string;
   entries: RuntimeQueueEntry[];

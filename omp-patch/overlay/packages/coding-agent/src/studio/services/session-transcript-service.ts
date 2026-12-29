@@ -143,7 +143,11 @@ function mapContentBlock(block: unknown, fallbackToolCallId: string): Conversati
 		return { type: "text", text: shortenHomePath(record.text) };
 	}
 	if (record.type === "thinking" && typeof record.thinking === "string") {
-		return { type: "thinking", text: shortenHomePath(record.thinking) };
+		return {
+			type: "thinking",
+			text: shortenHomePath(record.thinking),
+			...(record.titles === true && { titles: true }),
+		};
 	}
 	if (record.type === "toolCall" && typeof record.id === "string" && typeof record.name === "string") {
 		const publicId = publicToolCallId(record.id, fallbackToolCallId);

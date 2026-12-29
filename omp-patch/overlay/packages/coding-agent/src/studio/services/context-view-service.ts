@@ -18,6 +18,9 @@ function contextCategoryDescriptor(id: ContextCategoryId): ContextCategoryDescri
 }
 import type { AgentSession } from "../../session/agent-session";
 import { buildSessionContextView } from "../../session/context-view";
+import { computeContextBreakdown } from "../../session/context-usage";
+import { resolveSessionCompactionSettings } from "./session-compaction-policy";
+import { latestCompletedAssistant, readStudioContext, serverToolUsage } from "../session-telemetry";
 import type {
 	ContextCategoryId,
 	ContextCategorySummary,
@@ -177,7 +180,17 @@ export class StudioContextViewService {
 
 	#open(): ContextViewIndex {
 		this.dispose();
-		const native: ContextViewData = buildSessionContextView(this.session);
+		const session = this.session;
+		const context = readStudioContext(session);
+		const server = serverToolUsage(latestCompletedAssistant(session.messages)?.usage);
+		// Supply the same sample to native buffer/free arithmetic; do not tokenize the branch again.
+		const sampled =
+			context &&
+			computeContextBreakdown(
+				{ model: session.model, agent: session.agent, getContextBreakdown: () => context },
+				{ compaction: resolveSessionCompactionSettings(session.settings, session.model, session.sessionManager) },
+			);
+		const native: ContextViewData = buildSessionContextView(session, sampled ?? undefined);
 		const entries = new Map<string, StoredEntry>();
 		const groups = new Map<string, string[]>();
 		const childOwner = new Map<string, ContextCategoryId>();
@@ -283,6 +296,15 @@ export class StudioContextViewService {
 			sessionId: this.session.sessionId,
 			snapshotId: randomUUID(),
 			capturedAt: new Date().toISOString(),
+			...(context
+				? {
+						anchored: context.anchored,
+						contextTokensSource: context.contextTokensSource,
+						serverContextTokens: context.serverContextTokens,
+						toolSchemasInContext: context.toolSchemasInContext,
+					}
+				: {}),
+			...(server ? { server } : {}),
 			contextWindow: breakdown.contextWindow,
 			usedTokens: breakdown.usedTokens,
 			freeTokens: breakdown.freeTokens,

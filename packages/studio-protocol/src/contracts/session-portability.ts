@@ -12,6 +12,7 @@ export interface LocalHandoffBrief {
 export type SessionPortabilityOperation =
   | { kind: "session.move"; sessionId: string; targetPath: string }
   | { kind: "session.handoff.local.prepare"; sessionId: string; customInstructions?: string }
+  | { kind: "session.handoff.local.save"; sessionId: string }
   | { kind: "session.handoff.local.commit"; sessionId: string; brief: string }
   | { kind: "session.portability.pack"; sessionId: string; targetSessionId: string }
   | { kind: "session.portability.anonymize"; sessionId: string; targetSessionId: string }
@@ -23,6 +24,7 @@ export type SessionPortabilityOperation =
 export interface SessionPortabilityResultMap {
   "session.move": { moved: true; cwd: string; silent: boolean };
   "session.handoff.local.prepare": LocalHandoffBrief;
+  "session.handoff.local.save": { savedPath: string };
   "session.handoff.local.commit": { handedOff: true; sessionId: string; newSessionId: string };
   "session.portability.pack": PortableExport;
   "session.portability.anonymize": PortableExport;
@@ -32,5 +34,5 @@ export interface SessionPortabilityResultMap {
   "session.portability.moved": { marked: true };
   "session.portability.status": SessionPortabilityStatus;
 }
-export const SESSION_PORTABILITY_KINDS = ["session.move", "session.handoff.local.prepare", "session.handoff.local.commit", "session.portability.pack", "session.portability.anonymize", "session.portability.prepare", "session.portability.import", "session.portability.cancel", "session.portability.moved", "session.portability.status"] as const;
+export const SESSION_PORTABILITY_KINDS = ["session.move", "session.handoff.local.prepare", "session.handoff.local.save", "session.handoff.local.commit", "session.portability.pack", "session.portability.anonymize", "session.portability.prepare", "session.portability.import", "session.portability.cancel", "session.portability.moved", "session.portability.status"] as const;
 export function isSessionPortabilityKind(kind: string): kind is SessionPortabilityOperation["kind"] { return (SESSION_PORTABILITY_KINDS as readonly string[]).includes(kind); }

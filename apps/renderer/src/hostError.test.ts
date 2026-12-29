@@ -168,7 +168,7 @@ describe("waitReceipt", () => {
     // command.receipt event emitted for this requestId.
     client.setCommand(REQ, outcomeUnknown("client re-bootstrapped; outcome unknown"));
     await expect(pendingPromise).rejects.toMatchObject({
-      code: "INTERNAL_ERROR",
+      code: "OUTCOME_UNKNOWN",
       message: "client re-bootstrapped; outcome unknown",
     });
   });
@@ -178,7 +178,7 @@ describe("waitReceipt", () => {
     const pendingPromise = waitReceipt(client, REQ, 1_000);
     client.setCommand(REQ, outcomeUnknown("runtime epoch changed; outcome unknown"));
     await expect(pendingPromise).rejects.toMatchObject({
-      code: "INTERNAL_ERROR",
+      code: "OUTCOME_UNKNOWN",
       message: "runtime epoch changed; outcome unknown",
     });
   });
@@ -208,7 +208,7 @@ describe("waitReceipt", () => {
   it("returns the terminal state immediately when it already exists", async () => {
     const client = fakeClient({ [REQ]: outcomeUnknown("client re-bootstrapped; outcome unknown") });
     await expect(waitReceipt(client, REQ, 200)).rejects.toMatchObject({
-      code: "INTERNAL_ERROR",
+      code: "OUTCOME_UNKNOWN",
       message: "client re-bootstrapped; outcome unknown",
     });
   });

@@ -51,7 +51,6 @@ import { readStudioTaskOptions } from "./task-options-service";
 import { readStudioAgentMessages } from "./agent-messages-service";
 import { StudioComposerMentions } from "./composer-mentions-service";
 import { StudioComposerAttachments } from "./composer-attachment-service";
-import { StudioWrappedService } from "./wrapped-service";
 import { StagedPromptImages } from "./staged-prompt-images";
 
 type ShellRead = Extract<RuntimeViewOperation, { kind: "shell.view.read" }>;
@@ -131,7 +130,6 @@ export class StudioRuntimeViews {
 	#closeAttempt: AbortController | undefined;
 	#mentions: StudioComposerMentions | undefined;
 	#attachments: StudioComposerAttachments | undefined;
-	readonly #wrapped = new StudioWrappedService();
 	readonly promptImages = new StagedPromptImages();
 	// One open recorded command shares its journal load and native visualization across replay steps.
 	#recordedShell: { key: string; trace: Promise<ShellTrace | undefined> } | undefined;
@@ -142,7 +140,6 @@ export class StudioRuntimeViews {
 	dispose(): void {
 		this.#mentions?.dispose();
 		this.#attachments?.dispose();
-		this.#wrapped.dispose();
 		this.promptImages.clear();
 		this.cancelClose();
 		this.#recordedShell = undefined;
@@ -203,10 +200,6 @@ export class StudioRuntimeViews {
 			);
 		}
 		switch (operation.kind) {
-			case "stats.wrapped.read":
-				return this.#wrapped.read(operation.year);
-			case "stats.wrapped.gif":
-				return this.#wrapped.gif(operation);
 			case "composer.attachment.read":
 				return (this.#attachments ??= new StudioComposerAttachments(this.session)).read(
 					operation.uri,

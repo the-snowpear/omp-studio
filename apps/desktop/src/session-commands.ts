@@ -1,4 +1,5 @@
-import type { SessionWorktreeResultMap, SessionResumePreparation } from "@omp-studio/studio-protocol";
+import type { RuntimeQueueResult, SessionWorktreeResultMap, SessionResumePreparation } from "@omp-studio/studio-protocol";
+import type { DeliveryIdentity } from "./conversation-coordinator.js";
 import { type PortableExport, type SessionPortabilityStatus } from "@omp-studio/studio-protocol";
 import { type SessionExportResult, type SessionExportStatus } from "@omp-studio/studio-protocol";
 import { changedSessionBranch, type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
@@ -231,7 +232,8 @@ export function createWorkspaceSessionCatalog(
 
 export function createDesktopSemanticCommands(options: {
   readonly mediaFiles?: RuntimeMediaFiles;
-  readonly mediaWorkspaceId?: () => string | undefined;
+  readonly workspaceId?: () => string | undefined;
+  readonly confirmQueueRemoval?: (target: DeliveryIdentity) => Promise<void>;
   readonly resolveImportWorkspace?: (workspaceId: string) => Promise<string | undefined>;
   readonly registerImportedWorkspace?: (cwd: string) => Promise<string>;
   readonly resolveForkWorkspace?: (workspaceId: WorkspaceId) => Promise<string | undefined>;
@@ -641,7 +643,7 @@ export function createDesktopSemanticCommands(options: {
         throw new StudioHostError("STATE_VERSION_CONFLICT", desktopText("会话连接已更换，消息未发送。", "The session connection changed. The message was not sent."));
       }
       const mediaDirectory = session.mediaDirectory?.();
-      const mediaWorkspaceId = options.mediaWorkspaceId?.();
+      const requestWorkspaceId = options.workspaceId?.();
       if (snapshot === undefined || hello === undefined) {
         throw missingRuntime("Runtime snapshot is unavailable");
       }
@@ -731,6 +733,12 @@ export function createDesktopSemanticCommands(options: {
       });
       if (receipt.status !== "completed" && mediaDirectory && grants.length) await options.mediaFiles?.releaseInputs(mediaDirectory, grants);
       throwIfNotCompleted(receipt);
+      if (operation.kind === "session.queue.entry.remove" && operation.sessionId === snapshot.sessionId && requestWorkspaceId) {
+        const clientSubmissionId = (receipt.result as RuntimeQueueResult | undefined)?.removedClientSubmissionId;
+        if (clientSubmissionId) {
+          await options.confirmQueueRemoval?.({ workspaceId: requestWorkspaceId, sessionId: operation.sessionId, clientSubmissionId });
+        }
+      }
       if (changedSessionBranch(operation.kind, receipt.result)) {
         // Clear the source branch before asynchronous identity work or receipts allow conversation replay.
         session.controller.resetConversationReplay(snapshot.sessionId, requestId);
@@ -810,7 +818,7 @@ export function createDesktopSemanticCommands(options: {
         const exported = status ? status.exported : receipt.result as PortableExport;
         if (exported) {
           if (!mediaDirectory || !options.mediaFiles) throw missingRuntime("The private desktop file channel is unavailable");
-          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, mediaWorkspaceId, exported.id, exported.asset);
+          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, requestWorkspaceId, exported.id, exported.asset);
           const result = { ...exported, asset: { ...exported.asset, artifactId: record.artifactId } };
           return { snapshot: latest, result: status ? { ...status, exported: result } : result };
         }
@@ -819,7 +827,7 @@ export function createDesktopSemanticCommands(options: {
         const native = operation.kind === "maintenance.session.export" ? receipt.result as SessionExportResult : (receipt.result as SessionExportStatus).result;
         if (native) {
           if (!mediaDirectory || !options.mediaFiles) throw missingRuntime("The private desktop file channel is unavailable");
-          const record = await options.mediaFiles.promote(mediaDirectory,operation.sessionId,mediaWorkspaceId,native.id,native.asset);
+          const record = await options.mediaFiles.promote(mediaDirectory,operation.sessionId,requestWorkspaceId,native.id,native.asset);
           const result = { ...native,asset:{...native.asset,artifactId:record.artifactId} };
           return {snapshot:latest,result:operation.kind === "maintenance.session.export"?result:{...(receipt.result as SessionExportStatus),result}};
         }
@@ -830,7 +838,7 @@ export function createDesktopSemanticCommands(options: {
       }
       if (operation.kind === "diagnostics.debug.capture" || operation.kind === "diagnostics.perf.export") {
         const { id, asset, ...capture } = receipt.result as ProcessCaptureResult;
-        const record = await options.mediaFiles!.promote(mediaDirectory!, operation.sessionId, mediaWorkspaceId, id, asset);
+        const record = await options.mediaFiles!.promote(mediaDirectory!, operation.sessionId, requestWorkspaceId, id, asset);
         return { snapshot: latest, result: { ...capture, id, asset: { ...asset, artifactId: record.artifactId } } };
       }
       if (operation.kind === "media.read") {
@@ -838,7 +846,7 @@ export function createDesktopSemanticCommands(options: {
         const detail = receipt.result as MediaDetail;
         const outputs = [];
         for (const asset of detail.outputs) {
-          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, mediaWorkspaceId, detail.job.id, asset, true);
+          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, requestWorkspaceId, detail.job.id, asset, true);
           if (!record) continue;
           outputs.push({ artifactId: record.artifactId, kind: asset.kind, name: record.name, mimeType: record.mimeType, bytes: record.bytes, sha256: record.sha256 });
         }

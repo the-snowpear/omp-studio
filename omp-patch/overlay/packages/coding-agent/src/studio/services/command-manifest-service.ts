@@ -40,7 +40,7 @@ export interface StudioOperatorCommandManifest {
 	unclassifiedBuiltins: string[];
 }
 
-const UPSTREAM_COMMIT = "e3b95344b3f24c7bbe42c9e482b05419cd337a00";
+const UPSTREAM_COMMIT = "b5d5c0788df0edc83b960a1765eae2158de9b53e";
 const STUDIO_SESSION_TITLE_ENSURE_ID = "studio.session-title.ensure";
 const DESTRUCTIVE = new Set(["delete", "drop", "clear", "fork"]);
 const CHAT_BUILTINS = new Set([
@@ -54,11 +54,16 @@ const CHAT_BUILTINS = new Set([
 	"model",
 	"switch",
 	"sampling",
+	"dose",
 	"fork",
 	"branch",
 	"rewind",
 ]);
-const READ_ONLY = new Set(["help", "version", "stats", "wrapped", "models", "tree", "branch", "goal"]);
+const READ_ONLY = new Set(["help", "version", "stats", "models", "tree", "branch", "goal"]);
+
+export function sessionAllowsBuiltin(session: AgentSession, name: string): boolean {
+	return !session.isChatMode || CHAT_BUILTINS.has(name);
+}
 
 export class StudioCommandManifestError extends StudioDomainError {
 	constructor(
@@ -95,6 +100,7 @@ export class StudioCommandManifestService {
 		const { buildAvailableSlashCommands } = await import("../../slash-commands/available-commands");
 		const commands = baselineCommands();
 		const availableSession = {
+			isSpotlightCompactionAvailable: () => this.session.isSpotlightCompactionAvailable?.() ?? false,
 			extensionRunner: this.session.extensionRunner,
 			customCommands: this.session.customCommands ?? [],
 			mcpPromptCommands: this.session.mcpPromptCommands ?? [],
@@ -104,7 +110,11 @@ export class StudioCommandManifestService {
 			sessionManager: this.session.sessionManager,
 		};
 		const loadFileCommands = this.session.isChatMode ? async () => [] : undefined;
-		const available = await buildAvailableSlashCommands(availableSession, loadFileCommands);
+		const available = await buildAvailableSlashCommands(
+			{ ...availableSession, effectiveExtensionRoots: this.session.effectiveExtensionRoots },
+			{ plan: true, loop: true, goal: true },
+			loadFileCommands,
+		);
 		const names = new Set([...commands, ...available].flatMap(row => [row.name, ...(row.aliases ?? [])]));
 		const templates = new Map<string, FileSlashCommand>();
 		for (const template of this.session.promptTemplates ?? []) {
@@ -179,14 +189,41 @@ export class StudioCommandManifestService {
 		if (!command && descriptor === undefined) {
 			throw new StudioCommandManifestError("COMMAND_UNKNOWN", `Unknown operator command ${commandId}`);
 		}
-		const argumentText = prompt?.richText ? richTextToLlmText(prompt.richText).trim() : normalizeArguments(args);
-		if (commandId === STUDIO_SESSION_TITLE_ENSURE_ID) return await this.#ensureSessionTitle(argumentText);
-		if (this.session.isChatMode && command && !CHAT_BUILTINS.has(command.name)) {
+		if (command && !sessionAllowsBuiltin(this.session, command.name)) {
 			throw new StudioCommandManifestError(
 				"COMMAND_UNKNOWN",
 				runtimeText("纯对话不支持此命令。", "This command is unavailable in Chat."),
 			);
 		}
+		// The settings row is bound to the model it displayed; never grant a newly selected one instead.
+		const textModel = command?.name === "text-tools" ? this.session.model : undefined;
+		if (command?.name === "text-tools" && !textModel)
+			throw new StudioCommandManifestError(
+				"INVALID_ARGUMENT",
+				runtimeText("请先选择模型。", "Select a model first."),
+			);
+		const boundAction = textModel && args && typeof args === "object" && "action" in args ? args : undefined;
+		const argumentText =
+			!textModel && prompt?.richText
+				? richTextToLlmText(prompt.richText).trim()
+				: normalizeArguments(boundAction ? boundAction.action : args);
+		if (
+			textModel &&
+			argumentText &&
+			argumentText.toLowerCase() !== "status" &&
+			(!boundAction ||
+				!("model" in boundAction) ||
+				boundAction.model !== this.session.textToolCallConsent.state(textModel).key)
+		) {
+			throw new StudioCommandManifestError(
+				"INVALID_ARGUMENT",
+				runtimeText(
+					"请确认当前模型后再修改文本工具权限。",
+					"Confirm the current model before changing text tool permissions.",
+				),
+			);
+		}
+		if (commandId === STUDIO_SESSION_TITLE_ENSURE_ID) return await this.#ensureSessionTitle(argumentText);
 		if (!command && descriptor !== undefined) return await this.#invokeDynamic(descriptor, argumentText, prompt);
 		if (!command) throw new StudioCommandManifestError("COMMAND_UNKNOWN", `Unknown operator command ${commandId}`);
 		if (!command.handle) {
@@ -241,6 +278,21 @@ export class StudioCommandManifestService {
 			{ name: command.name, args: argumentText, text: `/${command.name}${argumentText ? ` ${argumentText}` : ""}` },
 			runtime,
 		);
+		if (textModel) {
+			const textToolModel = this.session.textToolCallConsent.state(textModel);
+			if (result && "failed" in result && result.failed)
+				throw new StudioCommandManifestError(
+					"INVALID_ARGUMENT",
+					textToolModel.nativeOnly && argumentText.toLowerCase() === "on"
+						? runtimeText(
+								"此服务支持原生工具调用，不能开启文本调用。",
+								"This host supports native tools. Text calls cannot be enabled.",
+							)
+						: runtimeText("用法：/text-tools [on|off|reset|status]", "Usage: /text-tools [on|off|reset|status]"),
+				);
+			await this.session.settings.flush();
+			return { output, result: { consumed: true, textToolModel } };
+		}
 		if (result && "prompt" in result) {
 			checkInput();
 			const started = await this.session.prompt(result.prompt, { runCommands: false, streamingBehavior: "steer" });
@@ -394,12 +446,12 @@ function builtinDescriptor(command: (typeof BUILTIN_SLASH_COMMANDS_INTERNAL)[num
 		source: "builtin",
 		implementation: command.handle ? "headless-handle" : "tui-compatibility",
 		interactionKinds: [],
-		presentation: command.handle ? "generic-form" : "terminal",
+		presentation: command.name === "text-tools" ? "native" : command.handle ? "generic-form" : "terminal",
 		availability: "available",
 		...((command.allowArgs && command.handle) || command.inlineHint !== undefined
 			? { argumentSchema: { type: "string" as const, ...(command.inlineHint && { hint: command.inlineHint }) } }
 			: {}),
-		risk: DESTRUCTIVE.has(command.name) ? "destructive" : "normal",
+		risk: command.name === "text-tools" ? "sensitive" : DESTRUCTIVE.has(command.name) ? "destructive" : "normal",
 		effect: READ_ONLY.has(command.name) ? "read" : "session",
 		contractTestId: `CMD-BUILTIN-${command.name.toUpperCase().replaceAll("-", "_")}`,
 	};

@@ -15,6 +15,7 @@ function progressText(item: Delivery | undefined, zh: boolean) {
   if (item?.cancelling) return zh ? "正在取消" : "Cancelling";
   if (item?.transfer === "local") return item.entry.phase === "paused" ? (zh ? "已暂停" : "Paused") : (zh ? "正在准备" : "Preparing");
   if (item?.transfer === "flight" && item.entry.phase !== "unknown") return zh ? "等待受理" : "Awaiting receipt";
+  if (item?.entry.steering === "admitted") return zh ? "已提交引导" : "Steer accepted";
   switch (item?.entry.phase) {
     case "launch": return zh ? "正在准备工作树" : "Preparing worktree";
     case "worktree": return zh ? "等待选择工作树" : "Choose a worktree";

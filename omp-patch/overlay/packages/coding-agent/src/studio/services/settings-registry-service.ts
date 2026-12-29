@@ -1,7 +1,11 @@
 import { checkProviderLimits, effectiveProviderLimits } from "./provider-limits";
 import { orderedSettings } from "../../config/all-settings";
 import type { AnySetting } from "../../config/registry";
+import { acknowledgeDefaultIfTracked, pendingDefaultChanges } from "../../modes/default-changes";
+import { cfgStartupSetupWizard } from "../../modes/settings";
+import { defaultChangePromptsAllowed } from "../../modes/view-model/setup/wizard";
 import type { AgentSession } from "../../session/agent-session";
+import { cfgToolsTextToolCalls } from "../../session/context-settings";
 import { runtimeText } from "../locale";
 import { isStudioRegistrySetting, settingsRegistryScopePolicy } from "../settings-registry-protocol";
 import type {
@@ -12,6 +16,7 @@ import type {
 } from "../generated/contracts/settings-registry";
 import type { FeatureSettingKey, FeatureSettingValue } from "../feature-settings-protocol";
 import type { AccountResetPolicyKey, AccountResetPolicy } from "../generated/contracts/accounts";
+import { sessionAllowsBuiltin } from "./command-manifest-service";
 import { StudioFeatureSettingsService } from "./feature-settings-service";
 import type { StudioAccountStatusService } from "./account-status-service";
 import { SessionControlError } from "./session-control-service";
@@ -38,7 +43,7 @@ function valueAt(layer: unknown, segments: readonly string[]): SettingsRegistryV
 	return copyValue(value);
 }
 function inferredTab(id: string): string {
-	if (id === "enabledExtensions") return "permissions";
+	if (id === "enabledExtensions" || id === "plugins.doctor.loadExtensions") return "permissions";
 	if (/^(auth|toolInterceptor|bashInterceptor)\./u.test(id)) return "permissions";
 	if (/^(gc|telemetry|spotlight)\./u.test(id)) return "maintenance";
 	if (/^(stt|tts|speech|live)\./u.test(id)) return "voice";
@@ -74,13 +79,16 @@ export class StudioSettingsRegistryService {
 		},
 	): SettingsRegistryItem {
 		const { definition, ui, id } = setting;
+		const textTools = id === cfgToolsTextToolCalls.id;
+		const source = setting.provenance(this.session.settings);
+		const settings = textTools ? this.session.settings.grantAuthority() : this.session.settings;
 		const secret = setting.isCredential;
 		const configured = secret
 			? null
 			: copyValue(
 					this.#deferred.has(id)
 						? (this.session.settings.underlyingValue(setting) ?? setting.default ?? null)
-						: (setting.get(this.session.settings) ?? null),
+						: (setting.get(settings) ?? null),
 				);
 		const effective =
 			id === "providers.maxInFlightRequests"
@@ -116,8 +124,13 @@ export class StudioSettingsRegistryService {
 			...(ui?.ordered ? { ordered: true } : {}),
 			effectiveValue: secret ? null : effective,
 			configuredValue: secret ? null : configured,
-			source: setting.provenance(this.session.settings),
-			scopePolicy: settingsRegistryScopePolicy(setting),
+			source: textTools && source === "project" ? setting.provenance(settings) : source,
+			scopePolicy: textTools && source === "project" ? "read_only" : settingsRegistryScopePolicy(setting),
+			...(textTools && sessionAllowsBuiltin(this.session, "text-tools")
+				? {
+						textToolModel: this.session.model ? this.session.textToolCallConsent.state(this.session.model) : null,
+					}
+				: {}),
 			...(this.#atLaunch.has(id) ? { restartRequired: effective !== configured } : {}),
 			...(!secret
 				? {
@@ -142,6 +155,13 @@ export class StudioSettingsRegistryService {
 			version: "1",
 		};
 	}
+	async #pendingDefaults() {
+		const { settings } = this.session;
+		// Studio's interactive settings surface replaces the wizard's terminal, not its opt-outs.
+		if (!defaultChangePromptsAllowed({ isTTY: true, setupWizardEnabled: cfgStartupSetupWizard.get(settings) }))
+			return [];
+		return pendingDefaultChanges(settings);
+	}
 	async execute(
 		operation: SettingsRegistryOperation,
 	): Promise<SettingsRegistryItem | SettingsRegistryResultMap["settings.registry.read"]> {
@@ -150,7 +170,16 @@ export class StudioSettingsRegistryService {
 				"COMMAND_BLOCKED",
 				runtimeText("设置所属会话已切换。", "The settings session changed."),
 			);
-		if (operation.kind === "settings.registry.read") return this.read(operation.tab);
+		if (operation.kind === "settings.registry.read") {
+			const result = this.read(operation.tab);
+			for (const { setting, current, copy } of await this.#pendingDefaults()) {
+				const item = result.items.find(row => row.id === setting.id);
+				if (item && !item.secret && item.scopePolicy !== "read_only") {
+					item.defaultChange = { current: copyValue(current), next: item.defaultValue, ...copy };
+				}
+			}
+			return result;
+		}
 		const setting = orderedSettings().find(item => item.id === operation.id && isStudioRegistrySetting(item));
 		if (!setting)
 			throw new SessionControlError(
@@ -169,6 +198,35 @@ export class StudioSettingsRegistryService {
 				"INVALID_ARGUMENT",
 				runtimeText("此设置只能保存到用户配置。", "This setting can only be saved globally."),
 			);
+		if (setting.id === cfgToolsTextToolCalls.id && setting.provenance(this.session.settings) === "project")
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"项目不能授予文本工具调用权限，请先移除项目中的同名设置。",
+					"Projects cannot authorize text tool calls. Remove this setting from the project first.",
+				),
+			);
+		if (operation.review !== undefined) {
+			const pending = (await this.#pendingDefaults()).find(change => change.setting === setting);
+			if (
+				!pending ||
+				scope !== "global" ||
+				this.session.sessionId !== operation.sessionId ||
+				!Bun.deepEquals(pending.current, operation.review?.current) ||
+				!Bun.deepEquals(copyValue(setting.default), operation.review?.next) ||
+				(operation.kind === "settings.value.set" && !Bun.deepEquals(operation.value, pending.current))
+			) {
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("设置已变化，请刷新后重新选择。", "Settings changed. Refresh before choosing again."),
+				);
+			}
+			// Keep means acknowledge only. Never rewrite a normalized value into the user's config.
+			if (operation.kind === "settings.value.set") {
+				await acknowledgeDefaultIfTracked(this.session.settings, setting);
+				return this.#item(setting);
+			}
+		}
 		if (operation.kind === "settings.value.set") {
 			if (setting.isCredential && !setting.accepts(operation.value))
 				throw new SessionControlError(
@@ -237,6 +295,13 @@ export class StudioSettingsRegistryService {
 				await this.session.settings.flush();
 			} else setting.override(this.session.settings, operation.value);
 		}
+		if (scope === "global") await acknowledgeDefaultIfTracked(this.session.settings, setting);
+		if (
+			setting.id === cfgToolsTextToolCalls.id &&
+			this.session.model &&
+			this.session.agent.configuredDialect(this.session.model) !== undefined
+		)
+			await this.session.forceHeadFold();
 		if (setting.id === "task.agentCompactionThresholdOverrides")
 			await this.session.modelRegistry.reapplyModelPolicies();
 		this.session.refreshIdleMaintenance?.();

@@ -103,6 +103,33 @@ for (const operation of [
   });
 }
 
+test("only a completed native queue removal with a submission ID settles the original workspace and session", async () => {
+  const snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 3 };
+  const operation = { kind: "session.queue.entry.remove", sessionId: "source", id: "queue-id", queue: "steering" } as const;
+  const result = { entries: [], total: 0, truncated: false };
+  const removed = { ...result, removedClientSubmissionId: "outbox-id" };
+  let terminal: { status: string; result: object } = { status: "completed", result };
+  let workspaceId = "project";
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }),
+    invoke: async () => { workspaceId = "another-project"; return terminal; },
+  } } as unknown as DesktopRuntimeSession;
+  const settled: object[] = [];
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session },
+    workspaceId: () => workspaceId, confirmQueueRemoval: async target => { settled.push(target); } });
+  const invoke = async () => commands.invoke!(operation, randomUUID() as CommandRequestId);
+  await invoke(); // Untagged item, compaction or older Runtime.
+  for (const status of ["failed", "rejected", "outcome_unknown"]) {
+    terminal = { status, result: removed };
+    await assert.rejects(invoke);
+  }
+  assert.deepEqual(settled, []);
+  workspaceId = "project";
+  terminal = { status: "completed", result: removed };
+  assert.deepEqual(await invoke(), { snapshot, result: removed });
+  assert.deepEqual(settled, [{ workspaceId: "project", sessionId: "source", clientSubmissionId: "outbox-id" }]);
+});
+
 test("session.fork still adopts an identity-changing legacy Runtime and preserves its real fields", async () => {
   let snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1 };
   const result = { forked: true, sessionId: "legacy-clone" };

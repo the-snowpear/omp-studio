@@ -81,7 +81,7 @@ export class ModelsFacade {
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "models.get": {
-        const result = await this.#queryModels();
+        const result = await this.#queryModels((request.input as { revalidate?: boolean }).revalidate === true);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "models.provider.iconPreview": {
@@ -146,7 +146,7 @@ export class ModelsFacade {
     }
   }
 
-  async #queryModels(attempt = 0): Promise<ModelConfigReadModel> {
+  async #queryModels(revalidate: boolean, attempt = 0): Promise<ModelConfigReadModel> {
     const service = this.#context.options.models;
     if (service === undefined) {
       return {
@@ -233,7 +233,8 @@ export class ModelsFacade {
     try {
       const model = await this.#modelReads.read({
         owner: session,
-        key: JSON.stringify([snapshot.runtimeId, snapshot.runtimeEpoch, snapshot.sessionId, cwd, locale, epoch, sharedEpoch]),
+        key: JSON.stringify([snapshot.runtimeId, snapshot.runtimeEpoch, snapshot.sessionId, cwd, locale, epoch, sharedEpoch, snapshot.modelCatalogRevision]),
+        revalidate: revalidate && snapshot.modelCatalogRevision !== undefined,
         sessionId: snapshot.sessionId,
         isCurrent,
         read: operation => session.readRuntimeView(operation),
@@ -244,7 +245,7 @@ export class ModelsFacade {
       return model;
     } catch {
       this.#context.readLifetime.signal.throwIfAborted();
-      if (!isCurrent() && attempt === 0) return this.#queryModels(1);
+      if (!isCurrent() && attempt === 0) return this.#queryModels(revalidate, 1);
       // Missing/old/disconnected Runtime is not a reason to hide the configuration editor
       // or to consult a model_cache row belonging to a different credential namespace.
       return withRuntimeModels(await service.get(), undefined, hostText(
@@ -278,7 +279,7 @@ export class ModelsFacade {
         case "models.roles.delete":
           return service.deleteRole(request.input as { readonly roleId: string });
         case "models.roleStorage.set":
-          return service.setRoleStorage(request.input as { readonly storage: "global" | "project" });
+          return service.setRoleStorage(request.input as import("@omp-studio/client-contract").CommandInput<"models.roleStorage.set">);
         case "models.fallback.set":
           return service.setFallback(request.input as never);
         case "models.providerOrder.set":

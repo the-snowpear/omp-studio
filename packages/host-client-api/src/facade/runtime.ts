@@ -62,6 +62,7 @@ const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | Comma
   "secrets.session.remove": "secrets.session.remove",
   "session.handoff.local.prepare": "session.handoff.local",
   "session.handoff.local.commit": "session.handoff.local",
+  "session.handoff.local.save": "session.handoff.local.save",
   "loop.draftHold": "loop.draftHold",
   "tan.list": "tan.live",
   "tan.get": "tan.live",
@@ -94,7 +95,6 @@ function optionalCapabilityFor(name: QueryName | CommandName, input: object): st
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   ...WORKBENCH_VIEW_KINDS,
   "tan.list", "tan.get", "loop.draftHold", "session.tree.graph", "session.tree.compare", "diagnostics.request.read",
-  "stats.wrapped.read", "stats.wrapped.gif",
   "composer.mentions.read", "composer.attachment.import", "composer.attachment.read", "composer.image.stage",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
@@ -182,7 +182,10 @@ export class RuntimeFacade {
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse> {
     if (request.queryName === "composer.preferences.get") {
       const preferences = await readInputPreferences(this.#context.options.workspaceCwd?.());
-      const settings = this.currentSnapshotRef()?.runtimeSettings;
+      // The draft renderer overlays only its own session snapshot. App exit
+      // still asks for the currently active Runtime's effective preferences.
+      const { configuredOnly } = request.input as ClientQueryRequest<"composer.preferences.get">["input"];
+      const settings = configuredOnly ? undefined : this.currentSnapshotRef()?.runtimeSettings;
       for (const key of Object.keys(preferences) as (keyof typeof preferences)[]) {
         if (settings?.[key] !== undefined) Object.assign(preferences, { [key]: settings[key] });
       }

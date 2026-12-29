@@ -989,6 +989,8 @@ function extrasFromYaml(entry: Record<string, YamlValue>): ModelRequestOptions &
     ...(boundedExtraBody(compat.extraBody) ? { extraBody: compat.extraBody } : {}),
     ...Object.fromEntries(MODEL_COMPAT_BOOLEAN_KEYS.filter(key => typeof compat[key] === "boolean").map(key => [key, compat[key]])),
     ...Object.fromEntries(MODEL_COMPAT_TEXT_KEYS.filter(key => typeof compat[key] === "string").map(key => [key, compat[key]])),
+    ...(entry.sideTurnCache === "always" || entry.sideTurnCache === "turn-end" || entry.sideTurnCache === "never"
+      ? { sideTurnCache: entry.sideTurnCache } : {}),
     ...(typeof entry.voice === "string" ? { voice: entry.voice } : {}),
     ...(Array.isArray(entry.speechFormats) ? { speechFormats: entry.speechFormats as string[] } : {}),
   };
@@ -1111,7 +1113,8 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
       ...(extras.remoteCompaction ? { remoteCompaction: extras.remoteCompaction } : {}),
       ...(thinking.length > 0 ? { thinking } : {}),
     };
-    if (Object.keys(patch).length > 0) out[modelId] = patch;
+    // Keep opaque rules in place so the writer can merge their native-only fields from the original YAML.
+    out[modelId] = patch;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -1573,15 +1576,9 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     }
   }
 
-  async function readScalar(configPath: string, key: string, parsedOverride?: ParsedConfig): Promise<string | undefined> {
-    try {
-      const parsed = migrateModelRoleConfig(parsedOverride ?? parseYaml(await readConfigText(configPath)));
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-      const value = (parsed as Record<string, unknown>)[key];
-      return typeof value === "string" && value.length > 0 ? value : undefined;
-    } catch {
-      return undefined;
-    }
+  function roleStorage(global: ParsedConfig, project?: ParsedConfig): ModelRoleStorage {
+    const storage = project?.modelRoleStorage ?? global.modelRoleStorage;
+    return storage === "project" || storage === "session" ? storage : "global";
   }
 
   /** Walk a dotted path into parsed config.yml (e.g. ["providers", "webSearchOrder"]). */
@@ -1789,12 +1786,16 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     }
   }
 
-  async function roleTargetPath(paths: { agentDir: string; configPath: string }): Promise<{ path: string; storage: ModelRoleStorage }> {
-    const storage = ((await readScalar(paths.configPath, "modelRoleStorage")) === "project" ? "project" : "global") as ModelRoleStorage;
-    if (storage !== "project") return { path: paths.configPath, storage };
+  async function roleTargetPath(paths: { configPath: string }): Promise<{ path: string }> {
     const cwd = cwdOf();
-    if (!cwd) throw { code: "UNAVAILABLE", message: hostText("未打开工作区，无法写入项目级角色。", "No workspace is open; cannot write project-scoped roles.") };
-    return { path: join(getProjectConfigDir(cwd), "config.yml"), storage };
+    const projectPath = cwd && join(getProjectConfigDir(cwd), "config.yml");
+    const storage = roleStorage((await readConfig(paths.configPath)).root, projectPath ? (await readConfig(projectPath)).root : undefined);
+    if (storage === "session") throw { code: "UNAVAILABLE", message: hostText(
+      "当前会话的角色不能写入配置文件，请在角色面板中更改。", "Session roles cannot be written to config files. Edit them in the Roles panel.",
+    ) };
+    if (storage === "global") return { path: paths.configPath };
+    if (!projectPath) throw { code: "UNAVAILABLE", message: hostText("未打开工作区，无法写入项目级角色。", "No workspace is open; cannot write project-scoped roles.") };
+    return { path: projectPath };
   }
 
   async function knownRoleIds(configPath: string): Promise<Set<string>> {
@@ -1985,13 +1986,15 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       }
       const configRoot = await readConfig(paths.configPath).then(file => file.root, () => ({}));
       const modelRolesGlobal = await readRolesFromConfigFile(paths.configPath, configRoot);
-      const storage = ((await readScalar(paths.configPath, "modelRoleStorage", configRoot)) === "project" ? "project" : "global") as ModelRoleStorage;
       const cwd = cwdOf();
-      let modelRoles = { ...modelRolesGlobal };
-      const projectKeys = new Set<string>();
-      const projectPath = storage === "project" && cwd ? join(getProjectConfigDir(cwd), "config.yml") : undefined;
+      const projectPath = cwd ? join(getProjectConfigDir(cwd), "config.yml") : undefined;
       const project = projectPath ? await readConfig(projectPath).then(file => file.root, () => ({})) : undefined;
-      if (projectPath) {
+      const storage = roleStorage(configRoot, project);
+      // Session values are fetched separately from the owning Runtime. The shared snapshot
+      // contains only the underlying YAML assignments, including the project fallback.
+      const modelRoles = { ...modelRolesGlobal };
+      const projectKeys = new Set<string>();
+      if (projectPath && storage !== "global") {
         const projectRoles = await readRolesFromConfigFile(projectPath, project);
         for (const [key, value] of Object.entries(projectRoles)) {
           modelRoles[key] = value;
@@ -2001,7 +2004,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       const cycleOrder = await readCycleOrder(paths.configPath, configRoot);
       const modelProviderOrder = await readStringList(paths.configPath, "modelProviderOrder", configRoot);
       const fallback = await readFallback(paths.configPath, configRoot);
-      if (projectPath) {
+      if (projectPath && storage !== "global") {
         const projectFallback = await readFallback(projectPath, project);
         Object.assign(fallback.chains, projectFallback.chains);
       }
@@ -2662,6 +2665,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       if (!/^[a-z][a-z0-9_-]*$/.test(input.id)) {
         throw { code: "INVALID_ARGUMENT", message: hostText("角色 id 只能使用小写字母、数字、连字符和下划线", "Role IDs may only contain lowercase letters, digits, hyphens, and underscores") };
       }
+      const target = await roleTargetPath(paths);
       const text = await readConfigText(paths.configPath);
       const next = patchYamlRoot(text, (root) => {
         const tags = root.modelTags && typeof root.modelTags === "object" && !Array.isArray(root.modelTags)
@@ -2676,7 +2680,6 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       });
       await writeConfigText(paths.configPath, next);
       if (input.selector) {
-        const target = await roleTargetPath(paths);
         const roleText = await readConfigText(target.path);
         await writeConfigText(target.path, upsertYamlRecordEntry(roleText, "modelRoles", input.id, input.selector));
       }
@@ -2692,6 +2695,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       if (builtinRoles().some((role) => role.id === input.roleId)) {
         throw { code: "INVALID_ARGUMENT", message: hostText("不能删除内置角色", "Built-in roles cannot be deleted") };
       }
+      await roleTargetPath(paths);
       const text = await readConfigText(paths.configPath);
       const next = patchYamlRoot(text, (root) => {
         if (root.modelTags && typeof root.modelTags === "object" && !Array.isArray(root.modelTags)) {
@@ -2720,12 +2724,15 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     async setRoleStorage(input): Promise<ConfigWriteResult> {
       const paths = await resolvePaths();
       if (!paths) throw { code: "UNAVAILABLE", message: `config directory is missing: ${defaultAgentDir()}` };
+      if (input.storage !== "global" && input.storage !== "project" && input.storage !== "session") {
+        throw { code: "INVALID_ARGUMENT", message: hostText("角色存储位置无效。", "Invalid role storage preference.") };
+      }
       if (input.storage === "project" && !cwdOf()) {
         throw { code: "UNAVAILABLE", message: hostText("未打开工作区，无法切换到 Project 作用域。", "No workspace is open; cannot switch to Project scope.") };
       }
       const text = await readConfigText(paths.configPath);
       await writeConfigText(paths.configPath, upsertYamlScalar(text, "modelRoleStorage", input.storage));
-      return { ...writeOk(), message: input.storage === "project" ? hostText("角色写入项目 .omp/config.yml", "Roles now write to project .omp/config.yml") : hostText("已恢复全局角色配置", "Restored global role configuration") };
+      return { ...writeOk(), message: hostText("已更新角色存储偏好，现有角色分配保持不变。", "Role storage preference updated. Existing assignments are unchanged.") };
     },
 
     async setFallback(input): Promise<ConfigWriteResult> {

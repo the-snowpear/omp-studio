@@ -8,7 +8,7 @@ import {
 import {
 	resolveOutputMaxColumns,
 	resolveOutputSinkArtifactMaxBytes,
-	resolveOutputSinkHeadBytes,
+	resolveOutputSinkWindows,
 } from "../../tools/output-meta";
 import { OutputSink } from "../../tools/streaming-output";
 import { StreamNewlineNormalizer } from "../../utils/stream-newlines";
@@ -19,7 +19,7 @@ export async function runHeadlessBashPty(options: HeadlessPtyOptions): Promise<B
 	const sink = new OutputSink({
 		allocateArtifact: options.allocateArtifact,
 		sanitizeOutput: options.sanitizeOutput,
-		headBytes: resolveOutputSinkHeadBytes(options.settings),
+		...resolveOutputSinkWindows(options.settings),
 		artifactMaxBytes: resolveOutputSinkArtifactMaxBytes(options.settings),
 		maxColumns: resolveOutputMaxColumns(options.settings),
 	});

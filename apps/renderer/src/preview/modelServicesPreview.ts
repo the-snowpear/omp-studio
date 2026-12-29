@@ -15,6 +15,9 @@ export const PREVIEW_MODEL_AUTH: ModelAuthProvider[] = [
   { id: "opencode-go", name: "OpenCode Go", available: true, authenticated: false, kind: "api-key", credentials: [] },
   { id: "opencode-zen", name: "OpenCode Zen", available: true, authenticated: false, kind: "api-key", credentials: [] },
   { id: "liquid", name: "Liquid AI", available: true, authenticated: true, kind: "api-key", credentials: [{ id: -2, label: "API key", type: "api_key" }] },
+  { id: "subq", name: "SubQ", available: true, authenticated: true, kind: "api-key", credentialSource: "api_key", credentials: [{ id: -9, label: "API key", type: "api_key" }] },
+  { id: "sarvam", name: "Sarvam Token Factory", available: true, authenticated: false, kind: "api-key", credentials: [] },
+  { id: "neuralwatt", name: "Neuralwatt", available: true, authenticated: false, kind: "api-key", credentials: [] },
   { id: "typesafe", name: "TypeSafe", available: true, authenticated: false, kind: "api-key", credentials: [] },
   { id: "otari", loginVariant: "otari-region", name: "Otari", available: true, authenticated: true, kind: "api-key", credentials: [{ id: -3, label: "Studio workspace key", type: "api_key" }] },
   { id: "google-antigravity", name: "Google Antigravity", available: true, authenticated: false, kind: "oauth", credentials: [], warning: "Google's Antigravity terms do not allow third-party sign-in. Accounts may be suspended. Use a Gemini API key or Vertex AI for an account you depend on." },
@@ -46,6 +49,10 @@ export function previewSystemTemplateInspection(selector: string): ModelSystemTe
   };
 }
 const PREVIEW_ROSTER_MODELS: Readonly<Record<string, ModelProviderRoster["models"]>> = {
+  subq: [
+    { provider: "subq", selector: "subq/subq-savant-1.4", name: "SubQ Savant 1.4", kind: "chat", api: "openai-completions", reasoning: true, image: true, tools: true, contextWindow: 4000000 },
+    { provider: "subq", selector: "subq/subq-snap-1.3", name: "SubQ Snap 1.3", kind: "judge", api: "subq-systemone", reasoning: false, image: true, tools: false, contextWindow: 393216 },
+  ],
   liquid: [
     { provider: "liquid", selector: "liquid/d1.1", name: "d1.1", kind: "judge", api: "liquid-systemone", reasoning: false, image: true, tools: false, contextWindow: 65536 },
     { provider: "liquid", selector: "liquid/d1-ultra", name: "d1-ultra", kind: "judge", api: "liquid-systemone", reasoning: false, image: true, tools: false, contextWindow: 32768 },

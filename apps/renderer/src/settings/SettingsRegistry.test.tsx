@@ -39,6 +39,21 @@ function surface(client: StudioClient, group: ActiveSettingsGroup, language: "zh
   return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><SettingsRegistryProvider client={client} context={target}><SettingsRegistryPane group={group} fallback={<p>older-runtime</p>} /></SettingsRegistryProvider></PreviewModeProvider></I18nProvider>;
 }
 
+it("keeps Spotlight in its configured slot while editing the visible compaction order", async () => {
+  const rows = createSettingsRegistryPreview().filter(row => ["compaction.methodOrder", "compaction.spotlightTargetTokens", "spotlight.experiment.enabled"].includes(row.id));
+  const { client, command } = clientFor(rows);
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  render(surface(client, "context"));
+  const editor = await screen.findByRole("textbox", { name: "Compaction method order" });
+  expect(JSON.parse((editor as HTMLTextAreaElement).value)).toEqual(["remote", "handoff", "snapcompact", "shake", "smolscan", "soft"]);
+  expect(screen.queryByText("Spotlight target tokens")).toBeNull();
+  fireEvent.change(editor, { target: { value: '["handoff", "remote", "shake", "soft"]' } });
+  fireEvent.click(within(editor.closest(".rs-editor")!).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(command).toHaveBeenCalledWith("settings.value.set", {
+    sessionId: "settings", id: "compaction.methodOrder", scope: "global", value: ["handoff", "remote", "shake", "spotlight", "soft"],
+  }));
+});
+
 it("keeps usage details configured but hides the editor while reply usage is off", async () => {
   const { client } = clientFor([
     item("display.usage.enabled", { tab: "appearance", type: "boolean", effectiveValue: false, configuredValue: false }),
@@ -170,6 +185,26 @@ it.each([false, true])("hot-switches Runtime-only enum copy without losing its s
     ["settings.registry.read", { sessionId: "settings" }],
     ["settings.value.set", { sessionId: "settings", id, value: "yield", scope: "global" }],
   ]);
+});
+
+it.each([false, true])("keeps the native cursor style selected across language changes (preview: %s)", async preview => {
+  const id = "tools.agentCursorStyle";
+  const { client, command } = clientFor([item(id, {
+    type: "enum", tab: "tools", group: "Computer", values: ["raster", "umbra"],
+    defaultValue: "raster", effectiveValue: "raster", configuredValue: "raster",
+  })]);
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+  const view = render(surface(client, "tasks", "zh"));
+  const control = await screen.findByRole("combobox", { name: "代理指针样式" });
+  selectOption(control, "Umbra（深色亮边）");
+  await waitFor(() => expect(control.textContent).toContain("Umbra"));
+  view.rerender(surface(client, "tasks", "en"));
+  expect(screen.getByRole("combobox", { name: "Agent cursor style" })).toBe(control);
+  expect(control.textContent).toContain("Umbra (dark, bright edge)");
+  view.rerender(surface(client, "tasks", "zh"));
+  expect(control.textContent).toContain("Umbra（深色亮边）");
+  if (preview) expect(command).not.toHaveBeenCalled();
+  else expect(command).toHaveBeenCalledWith("settings.value.set", { sessionId: "settings", id, value: "umbra", scope: "global" });
 });
 
 it("edits authored Bash layers without promoting effective project rules", async () => {

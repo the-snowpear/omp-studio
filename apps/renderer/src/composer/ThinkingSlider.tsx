@@ -455,6 +455,7 @@ export function ThinkingSliderPopover({
           busy={syncing}
           autoFocus
         />
+        <div className="cmp-menu-note">{t("composer.modelNoteNextTurn")}</div>
       </div>
     </>
   );

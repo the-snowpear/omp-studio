@@ -123,7 +123,7 @@ function settleReceipt<T>(receipt: CommandReceipt, resolve: (value: T) => void, 
     reject(receipt.error);
     return;
   }
-  reject({ code: "INTERNAL_ERROR", message: receipt.reason });
+  reject({ code: receipt.status === "outcome_unknown" ? "OUTCOME_UNKNOWN" : "INTERNAL_ERROR", message: receipt.reason });
 }
 
 type StateWatchClient = ReceiptClient & {

@@ -26,7 +26,8 @@ import type {
   StudioClient,
 } from "@omp-studio/client-contract";
 import { SESSION_THINKING_SELECTORS, clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
-import type { OperatorStateSnapshot, StudioSpeed } from "@omp-studio/studio-protocol";
+import type { OperatorStateSnapshot, SessionModelRoleState, StudioSpeed } from "@omp-studio/studio-protocol";
+import { readWorkbench } from "./workbenchRead";
 import { useConversationView } from "./conversationWorkspace/Context";
 import { isUnboundDraftRef, type DraftSessionPreset } from "./conversationWorkspace/model";
 
@@ -39,7 +40,7 @@ import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_I
 import { providerIconStore } from "./models/providerIcon/providerIconStore";
 import { ThinkingSliderPopover, ThinkingTrack } from "./composer/ThinkingSlider";
 import { AdvancedSampling } from "./composer/AdvancedSampling";
-import { configuredPickerCatalog, pickableModels, resolveModelSelector, type DraftPickerCatalog, type PickerCatalog } from "./models/modelSelector";
+import { configuredPickerCatalog, pickableModels, projectSessionRoles, resolveModelSelector, roleModels, type DraftPickerCatalog, type PickerCatalog } from "./models/modelSelector";
 
 type MenuKind = "none" | "model" | "thinking";
 
@@ -83,9 +84,32 @@ function asThinkingSelector(value: string | undefined): SessionThinkingSelector 
     : undefined;
 }
 
+/** Expand aliases and speed suffixes for display only, not in the editable role or shared catalog. */
+function pickerRoles(data: ModelConfigReadModel, state: SessionModelRoleState) {
+  const models = roleModels(data);
+  const roles = projectSessionRoles(data.roles, state.roles, state.overrides, models);
+  const aliases = new Map(roles.map(role => [role.alias, role]));
+  return roles.map(role => {
+    if (!role.primary.startsWith("@") && !role.primary.includes(":")) return role;
+    let target = role;
+    let thinking = role.thinking;
+    const seen = new Set<string>();
+    while (target.primary.startsWith("@")) {
+      const next = aliases.get(target.primary);
+      if (!next || seen.has(next.id)) return role;
+      seen.add(next.id);
+      target = next;
+      thinking ??= target.thinking;
+    }
+    const resolved = resolveModelSelector(target.primary, models);
+    thinking ??= resolved?.thinking;
+    const { issue: _aliasIssue, ...rest } = role;
+    return { ...rest, primary: resolved?.model.selector ?? target.primary, ...(thinking && { thinking }), ...(target.issue && { issue: target.issue }) };
+  });
+}
+
 function modelShortName(selector: string): string {
-  const tail = selector.split("/").pop() ?? selector;
-  return tail.split(":")[0] || selector;
+  return selector.split("/").pop() || selector;
 }
 
 type ModelFlyout = "models" | "sampling";
@@ -213,19 +237,23 @@ export function ComposerModelMenu({
 
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<string | undefined>();
-  const [effortIndex, setEffortIndex] = useState(0);
+  const [selectedEffort, setSelectedEffort] = useState("keep");
   const [effortScrub, setEffortScrub] = useState<number | null>(null);
+  const parsedSelector = useMemo(() => resolveModelSelector(search, data?.availableModels ?? []), [search, data]);
   // 「保留当前」在最左，Auto 次之，其后按强度从 Off 到 Max：光谱从冷到热。
-  const effortItems = useMemo(() => [
-    { id: "keep", label: zh ? "保留当前" : "Keep current" },
-    { id: "auto", label: "Auto" },
-    ...SESSION_THINKING_SELECTORS.filter(id => id !== "auto" && (id !== "persistent" || models.some(model => model.thinkingConfig?.efforts.includes("persistent"))))
-      .map((id) => ({ id, label: MODEL_THINKING.find((item) => item.id === id)?.label ?? id })),
-  ], [zh, models]);
-  const parsedSelector = resolveModelSelector(search, data?.availableModels ?? []);
   const query = (parsedSelector?.model.selector ?? search.trim()).toLowerCase();
   const filtered = groups.filter(group => !scope || group.providerId.toLowerCase() === scope)
     .map(group => ({ ...group, models: group.models.filter(model => `${model.name} ${model.id} ${model.selector}`.toLowerCase().includes(query)) })).filter(group => group.models.length);
+  const levels = useMemo(() => {
+    const targets = parsedSelector ? [parsedSelector.model] : filtered.flatMap(group => group.models);
+    return new Set(targets.flatMap(model => roleThinkingControl(data && "configuredOnly" in data ? undefined : bySelector.get(model.selector)).ids));
+  }, [parsedSelector, filtered, bySelector, data]);
+  const effortItems = [
+    { id: "keep", label: zh ? "保留当前" : "Keep current" },
+    { id: "auto", label: "Auto" },
+    ...MODEL_THINKING.filter(item => levels.has(item.id)),
+  ];
+  const effortIndex = Math.max(0, effortItems.findIndex(item => item.id === selectedEffort));
   const effortId = effortItems[effortIndex]?.id;
   const effort = effortId === undefined || effortId === "keep" ? undefined : effortId as SessionThinkingSelector;
   const effortShown = effortItems[effortScrub ?? effortIndex];
@@ -293,7 +321,7 @@ export function ComposerModelMenu({
             </button>
           ) : null}
           {loadError && <div className="cmp-empty cmp-error" role="status">{loadError}</div>}
-          {loading && !data ? (
+          {loading && rolesWithModel.length === 0 ? (
             <div className="cmp-empty">{t("composer.loadingModels")}</div>
           ) : rolesWithModel.length === 0 ? (
             !loadError && <div className="cmp-empty">{t("composer.noRoleWithModel")}</div>
@@ -355,7 +383,7 @@ export function ComposerModelMenu({
                 </span>
                 <ThinkingTrack compact items={effortItems} index={effortIndex}
                   label={zh ? "切换时的思考档位" : "Thinking on switch"}
-                  onPick={setEffortIndex} onScrub={setEffortScrub} />
+                  onPick={index => setSelectedEffort(effortItems[index]?.id ?? "keep")} onScrub={setEffortScrub} />
               </div>}
             </div>
             <div className="rms-scroll">
@@ -432,6 +460,7 @@ export function ComposerModelPicker({
   busy,
   onRun,
   onOpenFrontier,
+  onOpenModels,
   openNonce = 0,
 }: {
   preview: boolean;
@@ -454,6 +483,7 @@ export function ComposerModelPicker({
   onDraftPresetChange?: (preset: DraftSessionPreset) => void;
   busy: boolean;
   onRun: <T extends CommandName>(name: T, input: CommandInput<T>) => Promise<boolean>;
+  onOpenModels?: () => void;
   /** Increment to open the model menu from `/model`. */
   onOpenFrontier?: (() => void) | undefined;
   openNonce?: number;
@@ -467,11 +497,16 @@ export function ComposerModelPicker({
   // Refresh localized draft errors without clearing the current model name or thinking choices.
   const draftLocale = snapshot ? undefined : resolvedLanguage;
   const subject = snapshot?.sessionId ?? refreshKey;
+  const runtimeRoles = !preview && can("session.modelRoles.get");
+  const roleSession = runtimeRoles && (draftEditable || planSelected) ? snapshot?.sessionId : undefined;
+  const roleQuery = !!roleSession && can("runtime.views.workbenchRead");
   const readScope = useMemo(() => ({}), [
-    scope, client, displaySource, generation, workspaceId, preview, subject, snapshot?.runtimeId, snapshot?.runtimeEpoch,
+    scope, client, displaySource, generation, workspaceId, preview, subject, snapshot?.runtimeId, snapshot?.runtimeEpoch, roleSession,
   ]);
+  const [roleRead, setRoleRead] = useOwnerState<{ state?: SessionModelRoleState; error?: unknown }>(readScope);
   const [realData, setRealData] = useOwnerState<ModelConfigReadModel | null>(readScope, null);
-  const [loadError, setLoadError] = useOwnerState<unknown>(readScope, null);
+  const [catalogError, setLoadError] = useOwnerState<unknown>(readScope, null);
+  const loadError = catalogError ?? roleRead?.error;
   const [loading, setLoading] = useOwnerState(readScope, false);
   const [previewPick, setPreviewPick] = useOwnerState<ComposerPick | null>(scope, null);
   // Task 子代理模式：菜单内切换，激活后列表选择的是会话级 Task 模型而非会话模型。
@@ -488,7 +523,12 @@ export function ComposerModelPicker({
   const previewData = useMemo(() => preview && fixtures ? fixtures.createPreviewModelConfig(zh) : null, [preview, fixtures, zh]);
   const view = useConversationView();
   const coldDraft = draftEditable && !snapshot && (!view || isUnboundDraftRef(view.document.ref));
-  const data = preview ? previewData : realData ?? (coldDraft && workspaceId
+  // Only overlay the owning session's view. The connection cache below always receives raw models.get.
+  const sessionData = useMemo(() => {
+    if (!roleSession || !realData) return realData;
+    return { ...realData, roles: roleRead?.state ? pickerRoles(realData, roleRead.state) : [] };
+  }, [roleSession, roleRead, realData]);
+  const data = preview ? previewData : sessionData ?? (coldDraft && workspaceId
     ? getConnectionCached<DraftPickerCatalog>(client, DRAFT_CATALOG, { workspaceId, locale: resolvedLanguage }) ?? null : null);
   useEffect(() => {
     if (previewData) providerIconStore(true).remember(previewData.providers);
@@ -514,7 +554,7 @@ export function ComposerModelPicker({
     setLoading(true);
     setLoadError(null);
     const locale = resolvedLanguage;
-    const read = client.query("models.get", {});
+    const read = client.query("models.get", menuRef.current === "model" ? { revalidate: true } : {});
     const finishDisplay = workspaceId
       ? beginConnectionDisplay(client, DRAFT_CATALOG, { workspaceId, locale }, read, DRAFT_CATALOG_TTL)
       : undefined;
@@ -537,7 +577,27 @@ export function ComposerModelPicker({
       cancelled = true;
       finishDisplay?.();
     };
-  }, [readScope, menuRefresh, refreshKey, draftLocale]);
+  }, [readScope, menuRefresh, refreshKey, draftLocale, snapshot?.modelCatalogRevision]);
+
+  const showRoles = planSelected || menu === "model";
+  useEffect(() => {
+    if (!roleSession || !showRoles) return;
+    let revision = 0;
+    const refresh = () => {
+      const request = ++revision;
+      const input = { sessionId: roleSession };
+      const read = roleQuery ? client.query("session.modelRoles.get", input) : readWorkbench(client, "session.modelRoles.get", input);
+      void read.then(state => {
+        if (request === revision) setRoleRead({ state });
+      }, error => { if (request === revision) setRoleRead({ error }); });
+    };
+    refresh();
+    const unsubscribe = client.subscribe?.({ scope: "all" }, event => {
+      if (event.kind !== "command.receipt" || event.receipt.status !== "completed") return;
+      if (/^(session\.modelRoles\.(set|restore)|session\.modelRoleStorage\.set|models\.presets\.(save|apply|clear|delete))$/.test(event.receipt.commandName)) refresh();
+    });
+    return () => { revision++; unsubscribe?.(); };
+  }, [client, roleSession, roleQuery, showRoles, menuRefresh, setRoleRead]);
 
   // 预览：无显式选择时默认跟随 default 角色（退而求其次第一个有模型的角色）。
   useEffect(() => {
@@ -570,17 +630,25 @@ export function ComposerModelPicker({
     [data, allowConfigured],
   );
 
-  const planRole = data?.roles.find(role => role.id === "plan" && role.primary.trim());
+  // A saved transcript can be submitted before its Runtime reconnects. YAML
+  // must not pin a different Plan model or effort while capabilities are unknown.
+  const planRole = snapshot || coldDraft ? data?.roles.find(role => role.id === "plan" && role.primary.trim()) : undefined;
+  const planFallback = !preview && snapshot && !runtimeRoles && can("turn.submit") ? planRole : undefined;
   useLayoutEffect(() => {
     if (!onPlanModel) return;
-    const thinking = asThinkingSelector(planRole?.thinking);
-    onPlanModel(planRole ? { model: { selector: planRole.primary, roleId: "plan" }, ...(thinking && { thinking }) } : undefined);
-  }, [onPlanModel, planRole?.primary, planRole?.thinking]);
+    const thinking = asThinkingSelector(planFallback?.thinking);
+    onPlanModel(planFallback ? { model: { selector: planFallback.primary, roleId: "plan" }, ...(thinking && { thinking }) } : undefined);
+    return () => onPlanModel(undefined);
+  }, [onPlanModel, planFallback?.primary, planFallback?.thinking]);
   const automaticPlan = planSelected && !draftPreset?.model && planRole;
   const pick = useMemo(
     () => {
       if (preview) return previewPick;
-      if (automaticPlan) return pickWith("plan", automaticPlan.primary, draftPreset?.thinking ?? asThinkingSelector(automaticPlan.thinking));
+      if (automaticPlan) {
+        const current = snapshot?.model?.selector === automaticPlan.primary ? snapshot.model : undefined;
+        return pickWith("plan", automaticPlan.primary, draftPreset?.thinking ?? asThinkingSelector(automaticPlan.thinking)
+          ?? current?.configuredThinking ?? current?.thinking);
+      }
       if (draftEditable && draftPreset?.model) {
         const { roleId, selector } = draftPreset.model;
         const configured = data?.roles.find(role => role.id === roleId && role.primary === selector)?.thinking;
@@ -592,7 +660,7 @@ export function ComposerModelPicker({
           ? pickWith(current.roleId, current.selector, draftPreset.thinking)
           : current;
       }
-      const fallback = data?.roles.find(role => role.id === "default" && role.primary);
+      const fallback = data?.roles.find(role => role.id === "default" && role.primary && !role.issue);
       return fallback ? pickWith(fallback.id, fallback.primary, draftPreset?.thinking ?? fallback.thinking) : null;
     },
     [preview, previewPick, snapshot, data, draftPreset, draftEditable, automaticPlan],
@@ -601,7 +669,7 @@ export function ComposerModelPicker({
   const thinkingReady = preview || draftEditable || can("session.thinking.set");
   const draftBusy = draftEditable && busy;
   const taskReady = preview || can("session.taskModel.set");
-  const nextTurnOnly = !preview && (snapshot?.isStreaming === true || snapshot?.isCompacting === true);
+  const needsModel = !preview && !pick && (snapshot !== undefined || (!loading && data?.availability?.status === "verified"));
 
   // Task 模型只认 Runtime 投影（或预览本地选择）；显示名同样走目录反查。
   const taskModel = preview ? previewTaskPick : snapshot?.taskModel ?? null;
@@ -614,16 +682,18 @@ export function ComposerModelPicker({
   const thinkingModel = data && "configuredOnly" in data ? undefined : selectedModel;
   const thinking = useMemo(() => {
     const control = roleThinkingControl(thinkingModel);
-    return {
-      items: MODEL_THINKING.filter((item) => control.ids.includes(item.id)),
-      disabled: control.disabled,
-      value: clampRoleThinking(pick?.thinking, thinkingModel) || "off",
+    const items = MODEL_THINKING.filter(item => control.ids.includes(item.id));
+    if (!control.disabled && pick?.thinking === "auto") {
+      return { items: [{ id: "auto", label: "Auto" }, ...items], disabled: false, value: "auto" };
+    }
+    return { items, disabled: control.disabled,
+      value: clampRoleThinking(pick?.thinking ?? "off", thinkingModel) ?? control.ids[0] ?? "off",
     };
   }, [thinkingModel, pick]);
 
   const modelLabel = pick
     ? selectedModel?.name ?? modelShortName(pick.selector)
-    : "—";
+    : needsModel ? t("composer.noModelSelected") : "—";
   const modelSpeed = preview ? previewSpeed : snapshot?.model?.speed;
   const specialSpeed = modelSpeed === "normal" ? undefined : modelSpeed;
   const modelDescription = specialSpeed ? `${modelLabel} · ${t("sampling.currentSpeed")}: ${specialSpeed}` : modelLabel;
@@ -795,13 +865,19 @@ export function ComposerModelPicker({
         {menu === "model" ? (
           <ComposerModelMenu
             data={data}
-            loading={loading}
+            loading={loading || (!!roleSession && !roleRead)}
             loadError={typeof loadError === "string" ? loadError : loadError == null ? null : hostErrorMessage(loadError, zh ? "模型目录读取失败" : "Could not load model catalog")}
             preview={preview}
             allowConfigured={allowConfigured && !taskPicking}
             disabled={selecting || draftBusy || (taskPicking ? !taskReady : !modelReady)}
             sampling={taskPicking ? null : { client, sessionId: snapshot?.sessionId, modelSelector: pick?.selector, can }}
             header={<>
+              {needsModel && !taskPicking ? <>
+                <div className="cmp-menu-note" role="status">{t("composer.pickModelHint")}</div>
+                {onOpenModels && <button type="button" className="cmp-task-toggle" onClick={() => { closeAll(); onOpenModels(); }}>
+                  <Icon name="server" extra="sm" /><span>{t("shell.openModelConfig")}</span>
+                </button>}
+              </> : null}
               {onOpenFrontier ? <button type="button" className="cmp-task-toggle" onClick={() => { closeAll(); onOpenFrontier(); }}>
                 <Icon name="chart" extra="sm" /><span>{t("r195.frontier.title")}</span>
               </button> : null}
@@ -844,13 +920,7 @@ export function ComposerModelPicker({
                   onChooseModel: chooseModel,
                   chooseEffort: true,
                 })}
-            {...(preview || (modelReady && !nextTurnOnly) || taskPicking
-              ? {}
-              : {
-                  note: !modelReady
-                    ? t("composer.runtimeNotExposedModelSet")
-                    : t("composer.modelNoteNextTurn"),
-                })}
+            {...(taskPicking ? {} : { note: t(modelReady ? "composer.modelNoteNextTurn" : "composer.runtimeNotExposedModelSet") })}
             onClose={closeAll}
           />
         ) : null}

@@ -43,12 +43,14 @@ import { setModelConfigDirty } from "./models/modelConfigState";
 import { ROLE_ICONS, ROLE_TINTS, groupModelsByProvider, fmtK } from "./models/modelPresentation";
 import { type Draft, type ModelEditState, type ModelRoleDraft, type ModelsTab, type TestResultView } from "./models/config/types";
 import { mergeProviderOrder, permuteVisible, readProviderOrder, sameOrder, sortProviders, writeProviderOrder } from "./models/config/providerOrder";
-import { applyRoleSelector, assignedRoleIds, blankCustomForm, blankDraft, blankOverrideForm, draftFromPreset, draftFromProvider, draftsEqual, editorTestSecret, previewProviderFromDraft, providerUpsertFromDraft, readModelRoles, roleAssignDiff, roleAssignModCount, rolePrimaryUpdates, roleSelector, roleThinkingUi, rolesEqual, sameStringList, withPreviewLogin, withRoleModel, withRolePrimaryUpdates } from "./models/config/drafts";
+import { applyRoleSelector, roleModels } from "./models/modelSelector";
+import { assignedRoleIds, blankCustomForm, blankDraft, blankOverrideForm, draftFromPreset, draftFromProvider, draftsEqual, editorTestSecret, previewProviderFromDraft, providerUpsertFromDraft, readModelRoles, roleAssignDiff, roleAssignModCount, rolePrimaryUpdates, roleSelector, roleThinkingUi, rolesEqual, sameStringList, withPreviewLogin, withRoleModel, withRolePrimaryUpdates } from "./models/config/drafts";
 import { SOURCE_GROUP, STATUS_META, formatPresetDesc, formatPresetGroup, formatPresetName, formatProviderStatusDetail, formatRoleDesc } from "./models/config/presentation";
 import { runProbe, runTest, runWrite } from "./models/config/commands";
-import { AuthTypeSelect, DiscoveryResultBlock, ModelCaps, ProviderTestRow, useDiscardConfirm } from "./models/config/ProviderControls";
+import { AuthTypeSelect, DiscoveryResultBlock, ModelCaps, ModelOverrideRules, ProviderTestRow, useDiscardConfirm } from "./models/config/ProviderControls";
 import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
-import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
+import { RoleAssignControl, RoleModelPicker, RoleStorageControls, RoleThinkingSeg } from "./models/config/RoleControls";
+import { useSessionModelRoles } from "./models/config/useSessionModelRoles";
 import { ProviderEngineFields, ProviderEngineStatus, RuntimeProviderIcon } from "./models/config/ProviderEngineFields";
 
 export { modelConfigHasUnsavedChanges } from "./models/modelConfigState";
@@ -66,7 +68,7 @@ const TAB_BUTTON_ID: Record<McTab, string> = {
 };
 const mcTabRank = (tab: McTab): number => Object.keys(TAB_BUTTON_ID).indexOf(tab);
 
-type ModelPageProps = { capabilities?: ClientBootstrap["capabilityManifest"] | undefined; client: StudioClient; sessionId?: string | undefined; workspaceId?: string | undefined; runtimeAvailable?: boolean };
+type ModelPageProps = { modelCatalogRevision?: number | undefined; capabilities?: ClientBootstrap["capabilityManifest"] | undefined; client: StudioClient; sessionId?: string | undefined; workspaceId?: string | undefined; runtimeAvailable?: boolean };
 
 type Demo = typeof import("./preview/modelPage");
 const PreviewModels = lazyPanel(async () => {
@@ -99,7 +101,7 @@ function TargetModelAccess() {
   </div>;
 }
 
-function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false, capabilities, demo }: ModelPageProps & { demo?: Demo }) {
+function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false, modelCatalogRevision, capabilities, demo }: ModelPageProps & { demo?: Demo }) {
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
@@ -122,8 +124,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const modelContext = useMemo(() => ({ client, sessionId, available: runtimeAvailable, capabilities }), [client, sessionId, runtimeAvailable, capabilities]);
   const [nativeProvider, setNativeProvider] = useState("");
 
-  const modelRead = useMemo(() => secondaryRead(client, "models.get", { workspaceId, sessionId, locale: resolvedLanguage, key: runtimeAvailable }, {}),
-    [client, workspaceId, sessionId, preview ? undefined : resolvedLanguage, runtimeAvailable]);
+  const modelRead = useMemo(() => secondaryRead(client, "models.get", { workspaceId, sessionId, locale: resolvedLanguage, key: [runtimeAvailable, modelCatalogRevision] }, { revalidate: true }),
+    [client, workspaceId, sessionId, preview ? undefined : resolvedLanguage, runtimeAvailable, preview ? undefined : modelCatalogRevision]);
   const owner = useSecondaryOwner(client, workspaceId, sessionId, preview);
   const [runtimeModels, setRuntimeModels] = useOwnerState<AvailableModelRecord[]>(owner, []);
   const [data, setData] = useOwnerState<ModelConfigReadModel | null>(owner, () => preview ? demo!.createPreviewModelConfig(zh) : modelRead.peek() ?? null);
@@ -167,9 +169,9 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const { shown: editor, phase: editorPhase, live: editorLive, dir: editorDir } = useDeferredPresence(editorState);
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [modelsYmlDraft, setModelsYmlDraft] = useState<string | null>(null);
-  const [configYmlDraft, setConfigYmlDraft] = useState<string | null>(null);
+  const [configYmlDraft, setConfigYmlDraft] = useOwnerState<string | null>(owner, null);
   const [providerBaseline, setProviderBaseline] = useState<Draft | null>(null);
-  const [roleBaseline, setRoleBaseline] = useState<ModelRoleRecord | null>(null);
+  const [roleBaseline, setRoleBaseline] = useOwnerState<ModelRoleRecord | null>(owner, null);
   const [editExisting, setEditExisting] = useState(false);
   /** A new provider's icon choice waits for the first save, since its id can still change. */
   const [pendingIcon, setPendingIcon] = useState<ProviderIconPref | null>(null);
@@ -177,16 +179,18 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const [presetOpen, setPresetOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState("");
   const [presetSel, setPresetSel] = useState<string | null>(null);
-  const [roleId, setRoleId] = useState<string | null>(null);
-  const [roleDraftState, setRoleDraft] = useState<ModelRoleRecord | null>(null);
+  const [roleId, setRoleId] = useOwnerState<string | null>(owner, null);
+  const [roleDraftState, setRoleDraft] = useOwnerState<ModelRoleRecord | null>(owner, null);
   const { shown: roleDraft, phase: rolePhase, live: roleLive, dir: roleDir } = useDeferredPresence(roleDraftState);
-  const [assignSel, setAssignSel] = useState<string | null>(null);
-  const [assignPopSel, setAssignPopSel] = useState<string | null>(null);
-  const [assignModCounts, setAssignModCounts] = useState<Record<string, number>>({});
-  const [roleAssignDraft, setRoleAssignDraft] = useState<Record<string, string[]>>({});
+  const [assignSel, setAssignSel] = useOwnerState<string | null>(owner, null);
+  const [assignPopSel, setAssignPopSel] = useOwnerState<string | null>(owner, null);
+  const [assignModCounts, setAssignModCounts] = useOwnerState<Record<string, number>>(owner, {});
+  const [roleAssignDraft, setRoleAssignDraft] = useOwnerState<Record<string, string[]>>(owner, {});
   const [agentIntent, setAgentIntent] = useState<string | undefined>(undefined);
   const [accountPoolsDirty, setAccountPoolsDirty] = useState(false);
-  const [systemTemplatesDirty, setSystemTemplatesDirty] = useState(false);
+  const [templateDraftDirty, setSystemTemplatesDirty] = useState(false);
+  const [instructionsDirty, setInstructionsDirty] = useState(false);
+  const systemTemplatesDirty = templateDraftDirty || instructionsDirty;
   const [webSearchDirty, setWebSearchDirty] = useState(false);
   const [agentCount, setAgentCount] = useState(preview ? demo!.createPreviewAgentDefinitions(undefined, zh).agents.length : 0);
   const [testResult, setTestResult] = useState<TestResultView | null>(null);
@@ -202,8 +206,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const [availabilityRefreshing, setAvailabilityRefreshing] = useOwnerState(client, false);
   const [createRoleOpen, setCreateRoleOpen] = useState(false);
   const [newRole, setNewRole] = useState({ id: "", name: "", desc: "" });
-  const [fallbackDraft, setFallbackDraft] = useState<string[] | null>(null);
-  const [revertPolicyDraft, setRevertPolicyDraft] = useState<ModelFallbackRevertPolicy | null>(null);
+  const [fallbackDraft, setFallbackDraft] = useOwnerState<string[] | null>(owner, null);
+  const [revertPolicyDraft, setRevertPolicyDraft] = useOwnerState<ModelFallbackRevertPolicy | null>(owner, null);
   const [modelsTab, setModelsTab] = useState<ModelsTab>("custom");
   const [modelEdit, setModelEdit] = useState<ModelEditState | null>(null);
   const { shown: modelEditView, leaving: modelEditLeaving } = useOverlayPresence(modelEdit);
@@ -431,20 +435,32 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     setRoleAssignDraft({});
   }, [editorState]);
 
+  const roleCandidates = useMemo(() => data ? roleModels(data, runtimeModels) : [], [data, runtimeModels]);
+  const sessionRoles = useSessionModelRoles(modelContext, owner, data, roleCandidates);
+  const { sessionOnly, storage } = sessionRoles;
+  const roleBlocked = busy || sessionRoles.disabled;
+  const scopeLabel = sessionOnly ? (zh ? "当前会话" : "Session") : storage === "project" ? t("modelConfig.projectScope") : t("modelConfig.globalScope");
+  const roleHint = sessionRoles.blocked ?? sessionRoles.pinnedReason ?? (sessionOnly
+    ? sessionRoles.preset
+      ? (zh ? `使用预设 ${sessionRoles.preset}。角色更改仅保存在此会话，不改写预设。` : `Using preset ${sessionRoles.preset}. Role edits stay in this session without changing the preset.`)
+      : storage !== "session"
+        ? (zh ? "此会话仍有角色覆盖。逐项恢复后，新的更改将使用所选存储位置。" : "This session still has overrides. Restore them to use the selected storage for new edits.")
+        : (zh ? "角色更改与预设切换只影响此会话，恢复会话时会保留。" : "Role edits and preset switches stay with this session, including when you resume it.")
+    : undefined);
   useEffect(() => {
-    if (!data || !roleId || roleDraft) return;
-    const role = data.roles.find((item) => item.id === roleId);
+    if (!data || !roleId || roleDraft || sessionRoles.disabled) return;
+    const role = sessionRoles.roles.find((item) => item.id === roleId);
     if (role) setRoleDraft({ ...role });
-  }, [data, roleId, roleDraft]);
+  }, [data, roleId, roleDraft, sessionRoles.roles, sessionRoles.disabled]);
 
   const providers = data?.providers ?? [];
-  const roles = useMemo<ModelRoleRecord[]>(() => (data?.roles ?? []).map(role => {
+  const roles = useMemo<ModelRoleRecord[]>(() => sessionRoles.roles.map(role => {
     if (role.issue?.kind === "model-missing" && runtimeModels.some(model => model.selector === role.primary)) {
       const { issue: _cacheIssue, ...nativeAvailableRole } = role;
       return nativeAvailableRole;
     }
     return role;
-  }), [data, runtimeModels]);
+  }), [sessionRoles.roles, runtimeModels]);
   const [credentialCount, setWebSearchReadyCount] = useState<number>();
   const webSearchReadyCount = credentialCount ?? data?.webSearch.providers.filter(provider => provider.credentialFree || provider.hasCredential).length ?? 0;
   const presets = data?.presets ?? [];
@@ -713,7 +729,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       mutateLocal((current) => {
         const roles = current.roles.map((role) => {
           const selector = rolesMap[role.id];
-          if (selector) return applyRoleSelector(role, selector);
+          if (selector) return applyRoleSelector(role, selector, roleCandidates);
           if (!role.primary) return role;
           const { issue: _ignored, thinking: _thinking, ...rest } = role;
           return { ...rest, primary: "" };
@@ -785,8 +801,12 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     if (modelsYmlDirty || providerFormDirty) {
       const saved = await persistModelsYml(modelsYmlValue, true, true);
       if (saved) {
-        await applyRolePrimaryUpdates(roleUpdates);
-        setRoleAssignDraft({});
+        try {
+          await applyRolePrimaryUpdates(roleUpdates);
+          setRoleAssignDraft({});
+        } catch (error) {
+          toast(hostErrorMessage(error, t("modelConfig.saveFailed")));
+        }
       }
       return;
     }
@@ -799,9 +819,10 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
           ...current,
           providers: [...current.providers.filter((item) => item.id !== saved.id), saved],
         };
-        if (roleUpdates.length > 0) next = withRolePrimaryUpdates(next, roleUpdates);
+        if (!sessionOnly && roleUpdates.length > 0) next = withRolePrimaryUpdates(next, roleUpdates);
         return next;
       });
+      if (sessionOnly) await applyRolePrimaryUpdates(roleUpdates, { announce: false });
       setRoleAssignDraft({});
 
       setEditor(null);
@@ -921,6 +942,15 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     opts?: { announce?: boolean; refreshAfter?: boolean },
   ) => {
     if (updates.length === 0) return;
+    if (sessionRoles.disabled) throw new Error(sessionRoles.blocked ?? sessionRoles.unavailable);
+    if (sessionOnly) {
+      await sessionRoles.assign(Object.fromEntries(updates.map(({ role, selector }) => {
+        const model = data?.availableModels.find(entry => entry.selector === selector);
+        return [role.id, selector ? roleSelector(withRoleModel({ ...role, scope: "session" }, selector, model)) : null];
+      })));
+      if (opts?.announce !== false && (!preview || marks)) toast(zh ? "已更新本会话的角色" : "Session roles updated");
+      return;
+    }
     if (preview) {
       mutateLocal((current) => withRolePrimaryUpdates(current, updates));
       if (opts?.announce !== false && marks) toast(t("modelConfig.demoAssignedRoles", { count: updates.length }));
@@ -950,7 +980,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     }
     if (updates.length === 0) return;
     setAssignModCounts((current) => ({ ...current, [sel]: updates.length }));
-    void applyRolePrimaryUpdates(updates);
+    void applyRolePrimaryUpdates(updates).catch(error => toast(hostErrorMessage(error, t("modelConfig.saveFailed"))));
   };
 
   const onRoleAssignDraft = (id: string, picked: string[]) => {
@@ -973,8 +1003,21 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     const name = role.name.trim();
     const desc = role.desc.trim();
     const model = (data?.availableModels ?? []).find((item) => item.selector === role.primary);
-    const next = withRoleModel({ ...role, id, alias: `@${id}`, name, desc }, role.primary, model);
+    if (sessionRoles.disabled) return false;
+    const next = withRoleModel({ ...role, id, alias: `@${id}`, name, desc, scope: sessionOnly ? "session" : role.scope }, role.primary, model);
     const selector = role.primary ? roleSelector(next) : "";
+    if (sessionOnly) {
+      try {
+        await sessionRoles.assign({ [id]: selector || null });
+        setRoleBaseline(next);
+        if (!preview || marks) toast(zh ? "已保存到当前会话" : "Saved to this session");
+        if (close) { setRoleId(null); setRoleDraft(null); }
+        return true;
+      } catch (error) {
+        toast(hostErrorMessage(error, t("modelConfig.saveFailed")));
+        return false;
+      }
+    }
     const baseline = hasRoleEditor ? roleBaseline : null;
     const persistIdentity = Boolean(
       hasRoleEditor
@@ -1251,18 +1294,16 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
 
   const setRoleStorage = async (storage: ModelRoleStorage) => {
     if (preview) {
-      mutateLocal((current) => ({
-        ...current,
-        modelRoleStorage: storage,
-        roles: current.roles.map((role) => ({ ...role, scope: storage })),
-      }));
-      if (marks) toast(storage === "project" ? t("modelConfig.toastDemoScopeProject") : t("modelConfig.toastDemoScopeGlobal"));
+      mutateLocal(current => ({ ...current, modelRoleStorage: storage }));
+      if (marks) toast(t("modelConfig.toastScopeUpdated"));
       return;
     }
     setBusy(true);
     try {
-      const result = await runWrite(client, "models.roleStorage.set", { storage });
-      toast(result.message ?? t("modelConfig.toastScopeUpdated"));
+      if (sessionRoles.canSwitch) await sessionRoles.setStorage(storage);
+      else if (storage !== "session") await runWrite(client, "models.roleStorage.set", { storage });
+      toast(t("modelConfig.toastScopeUpdated"));
+      modelRead.invalidate();
       await refresh();
     } catch (error) {
       toast(hostErrorMessage(error, t("modelConfig.toastScopeUpdateFailed")));
@@ -1380,7 +1421,12 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   };
 
   const onSaveRoles = async () => {
-    if (!roleDraft) return;
+    if (!roleDraftState || sessionRoles.disabled) return;
+    const roleDraft = roleDraftState;
+    if (sessionOnly) {
+      await saveRole(roleDraft);
+      return;
+    }
     const targetRoleId = roleDraft.id.trim();
     const needRoleWrite = roleFormDirty || (!configYmlDirty && !fallbackDirty);
     if (configYmlDirty) {
@@ -1647,7 +1693,20 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       <TargetModelAccess />
       <div id="mcPanels" tabIndex={-1}>
         {visited.has("presets") && (<section id="mcPanelPresets" role="tabpanel" aria-labelledby="mcTabPresets" hidden={shownTab !== "presets"} {...tabPanelMotion("presets")}>
-          <ModelPresetsPane client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={shownTab === "presets"} />
+          <ModelPresetsPane client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={shownTab === "presets"} models={roleCandidates}
+            sessionStorage={storage === "session"} unnamedEdits={!sessionRoles.preset && Object.keys(sessionRoles.overrides ?? {}).length > 0}
+            storageBlocked={sessionRoles.blocked ?? (sessionRoles.disabled ? t("common.loading") : undefined)}
+            onChanged={row => {
+              // A draft from a session preset must never become a YAML edit after clearing that preset.
+              setRoleId(null);
+              setRoleDraft(null);
+              setRoleBaseline(null);
+              setConfigYmlDraft(null);
+              setRoleAssignDraft({});
+              setFallbackDraft(null);
+              setRevertPolicyDraft(null);
+              sessionRoles.presetChanged(row);
+            }} />
         </section>)}
         {visited.has("accounts") && (<section id="mcPanelAccounts" role="tabpanel" aria-labelledby="mcTabAccounts" hidden={shownTab !== "accounts"} {...tabPanelMotion("accounts")}>
           <AccountStatusPane sessionId={sessionId} standalone visible={shownTab === "accounts"} client={client} available={runtimeAvailable} capabilities={capabilities} />
@@ -2016,6 +2075,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                             selector={sel}
                             open={assignPopSel === sel}
                             roles={rolesForModel(model, editorApi, sel)}
+                            disabled={roleBlocked}
                             modCount={roleAssignModCount(roleAssignDraft[sel], roles, sel)}
                             showSave={false}
                             {...(roleAssignDraft[sel] ? { initialPicked: roleAssignDraft[sel] } : {})}
@@ -2079,7 +2139,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                               selector={sel}
                               open={assignPopSel === sel}
                               roles={rolesForModel(model, editorApi, sel)}
-                              disabled={!model.id}
+                              disabled={roleBlocked || !model.id}
                               modCount={roleAssignModCount(roleAssignDraft[sel], roles, sel)}
                               showSave={false}
                               {...(roleAssignDraft[sel] ? { initialPicked: roleAssignDraft[sel] } : {})}
@@ -2139,6 +2199,14 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                   </div>
                 </div>
               </details>
+
+              <ModelOverrideRules key={editor.id} keys={Object.keys(editor.modelOverrides)}
+                onEdit={modelId => setModelEdit({ kind: "override", modelId, draft: blankOverrideForm(editor.modelOverrides[modelId]) })}
+                onRemove={modelId => {
+                  const modelOverrides = { ...editor.modelOverrides };
+                  delete modelOverrides[modelId];
+                  setEditor({ ...editor, modelOverrides });
+                }} />
 
               <StructuredEditor
                 language="yaml"
@@ -2357,6 +2425,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                               modCount={assignModCounts[model.selector] ?? 0}
                               showSave={true}
                               onToggle={(next) => setAssignPopSel(next)}
+                              disabled={roleBlocked}
                               onCommit={commitRoleAssign}
                               onError={toast}
                             />
@@ -2444,9 +2513,9 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                 <b style={{ fontSize: "var(--fs-14)" }}>{roleDraft.name}</b>
                 <span className="chip-code">{roleDraft.alias}</span>
                 <span className={`chip ${roleDraft.builtin ? "gray" : "purple"} xs`}>{roleDraft.builtin ? t("modelConfig.builtinRole") : t("modelConfig.customRole")}</span>
-                <span className="chip blue xs">{roleDraft.scope === "project" ? "Project" : "Global"}</span>
-                {!roleDraft.builtin ? (
-                  <button type="button" className="btn small danger" disabled={busy} onClick={() => void deleteCustomRole(roleDraft.id)}>{t("common.delete")}</button>
+                <span className="chip blue xs">{scopeLabel}</span>
+                {!sessionOnly && !roleDraft.builtin ? (
+                  <button type="button" className="btn small danger" disabled={roleBlocked} onClick={() => void deleteCustomRole(roleDraft.id)}>{t("common.delete")}</button>
                 ) : null}
               </div>
               {roleDraft.issue ? (
@@ -2455,7 +2524,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                   <div><div className="rib-title">{roleDraft.issue.detail}</div></div>
                 </div>
               ) : null}
-              {!roleDraft.builtin ? (
+              {!sessionOnly && !roleDraft.builtin ? (
                 <div className="mp-sec">
                   <h3>{t("modelConfig.identity")}</h3>
                   <p className="sec-desc">{t("modelConfig.identityDesc", { id: roleDraft.id || "id" })}</p>
@@ -2486,13 +2555,14 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
               ) : null}
               <div className="mp-sec">
                 <h3>{t("modelConfig.modelRouting")}</h3>
-                <p className="sec-desc">{t("modelConfig.modelRoutingDesc", { scope: data?.modelRoleStorage === "project" ? t("modelConfig.projectScope") : t("modelConfig.globalScope") })}</p>
+                <p className="sec-desc">{roleHint ?? t("modelConfig.modelRoutingDesc", { scope: scopeLabel })}</p>
                 <div className="kv-list">
                   <div className="kv-row">
-                    <span className="k">Primary Model</span>
+                    <span className="k">{t("modelConfig.primaryModel")}</span>
                     <span className="v">
                       <RoleModelPicker
                         value={roleDraft.primary}
+                        disabled={roleBlocked}
                         allowClear
                         catalogComplete={catalogComplete}
                         unavailableReason={roleDraft.issue?.detail}
@@ -2502,9 +2572,9 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                     </span>
                   </div>
                   <div className="kv-row">
-                    <span className="k">Thinking Level</span>
+                    <span className="k">{t("modelConfig.thinkingEffort")}</span>
                     <span className="v">
-                      <RoleThinkingSeg role={roleDraft} model={availableBySelector.get(roleDraft.primary)} onChange={setRoleDraft} />
+                      <RoleThinkingSeg sessionOnly={sessionOnly} role={roleDraft} model={availableBySelector.get(roleDraft.primary)} onChange={setRoleDraft} />
                     </span>
                   </div>
                 </div>
@@ -2517,6 +2587,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                   <FeatureSettingsPane group="models" keys={[roleDraft.id === "image" ? "generate_image.enabled" : "speechgen.enabled"]} client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} />
                 </div>
               ) : null}
+              {!sessionOnly && !sessionRoles.disabled && <>
               <div className="mp-sec">
                 <h3>{t("modelConfig.fallbackChains")}</h3>
                 <p className="sec-desc">{t("modelConfig.fallbackChainsDesc")}</p>
@@ -2573,39 +2644,26 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                 saveDisabled={(!configYmlDirty && !roleFormDirty) || roleCardLocked}
                 onSave={(text) => void persistConfigYml(text, roleFormDirty, false)}
               />
+              </>}
               <div className="mp-foot">
                 <button type="button" className="btn outline" onClick={closeRoleEditor}>{t("common.back")}</button>
-                <span className="right"><button type="button" className="btn primary" disabled={busy} onClick={() => void onSaveRoles()}><Icon name="check" extra="sm" />{t("modelConfig.saveToStorage", { storage: data?.modelRoleStorage === "project" ? "Project" : "Global" })}</button></span>
+                <span className="right"><button type="button" className="btn primary" disabled={roleBlocked} onClick={() => void onSaveRoles()}><Icon name="check" extra="sm" />{t("modelConfig.saveToStorage", { storage: scopeLabel })}</button></span>
               </div>
             </>
           ) : (
             <>
               <div className="mr-toolbar mc-role-toolbar">
-                <span className="seg" role="tablist" aria-label={t("modelConfig.roleScope")}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={(data?.modelRoleStorage ?? "global") === "global"}
-                    className={(data?.modelRoleStorage ?? "global") === "global" ? "active" : undefined}
-                    disabled={busy}
-                    onClick={() => { if ((data?.modelRoleStorage ?? "global") !== "global") void setRoleStorage("global"); }}
-                  >{t("modelConfig.globalScope")}</button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={(data?.modelRoleStorage ?? "global") === "project"}
-                    className={(data?.modelRoleStorage ?? "global") === "project" ? "active" : undefined}
-                    disabled={busy || !data?.projectScopeAvailable}
-                    data-tip={data?.projectScopeAvailable ? undefined : t("modelConfig.noWorkspaceTip")}
-                    onClick={() => { if (data?.projectScopeAvailable && (data?.modelRoleStorage ?? "global") !== "project") void setRoleStorage("project"); }}
-                  >{t("modelConfig.projectScope")}</button>
-                </span>
+                <RoleStorageControls roles={sessionRoles} busy={busy} projectAvailable={!!data?.projectScopeAvailable} onChange={setRoleStorage} />
                 <b>{t("modelConfig.roleRouting")}</b>
                 <span className="mr-count">{roles.length}</span>
                 <span className="spacer" />
-                <button type="button" className="btn primary" onClick={() => setCreateRoleOpen(true)}><Icon name="plus" extra="sm" />{t("modelConfig.createCustomRole")}</button>
+                {!sessionOnly && <button type="button" className="btn primary" disabled={roleBlocked} onClick={() => setCreateRoleOpen(true)}><Icon name="plus" extra="sm" />{t("modelConfig.createCustomRole")}</button>}
               </div>
-              {createRoleOpen ? (
+              {roleHint && <div className="preset-banner" role="status"><Icon name="layers" extra="sm" /><span>{roleHint}</span>
+                {sessionRoles.retry && <button type="button" className="btn small outline" onClick={sessionRoles.refresh}>{zh ? "重试" : "Retry"}</button>}
+                {sessionRoles.preset && <button type="button" className="btn small outline" onClick={() => setTab("presets")}>{zh ? "管理预设" : "Manage presets"}</button>}
+              </div>}
+              {createRoleOpen && !sessionOnly && !roleBlocked ? (
                 <div className="preset-banner" style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                   <input className="input mono" placeholder={t("modelConfig.roleIdPlaceholder")} value={newRole.id} onChange={(event) => setNewRole({ ...newRole, id: event.target.value })} style={{ width: 140 }} />
                   <input className="input" placeholder={t("modelConfig.roleNamePlaceholder")} value={newRole.name} onChange={(event) => setNewRole({ ...newRole, name: event.target.value })} style={{ width: 140 }} />
@@ -2618,14 +2676,16 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
               <div className="mc-role-columns" aria-hidden="true"><span>{t("modelConfig.rolesTab")}</span><span>{t("modelConfig.primaryModel")}</span><span>{t("modelConfig.thinkingEffort")}</span></div>
               {roles.length === 0 ? <div className="mc-role-empty">{t(data ? "modelConfig.noRoles" : "common.loading")}</div> : null}
               {roles.map((role) => {
-                const thinking = roleThinkingUi(role, availableBySelector.get(role.primary));
+                const thinking = roleThinkingUi(role, availableBySelector.get(role.primary), sessionOnly);
+                const overridden = Object.hasOwn(sessionRoles.overrides ?? {}, role.id);
+                const restoreLabel = zh ? `恢复 ${role.name} 的继承值` : `Restore inherited ${role.name} assignment`;
                 return (
                 <div className={`role-row${role.issue ? " has-issue" : ""}`} data-tint={ROLE_TINTS[role.id] ?? "purple"} key={role.id}>
-                  <button type="button" className="role-row-nav" onClick={() => { setRoleId(role.id); setRoleDraft({ ...role }); }}>
+                  <button type="button" className="role-row-nav" disabled={roleBlocked} onClick={() => { setRoleId(role.id); setRoleDraft({ ...role }); }}>
                     <span className="role-icon-area"><span className={`a-ic${role.issue ? " amber" : ""}`}><Icon name={ROLE_ICONS[role.id] ?? "cpu"} extra="sm" /></span></span>
                     <span className="role-name-section">
                       <span className="role-header"><span className="r-name">{role.name}</span><span className="alias">{role.alias}</span></span>
-                      <span className="role-meta"><span className="r-desc" title={formatRoleDesc(role, t)}>{formatRoleDesc(role, t)}</span>{role.scope === "project" ? <span className="role-tag">Project</span> : null}{role.builtin ? null : <span className="role-tag">{t("modelConfig.customRole")}</span>}</span>
+                      <span className="role-meta"><span className="r-desc" title={formatRoleDesc(role, t)}>{formatRoleDesc(role, t)}</span>{overridden ? <span className="role-tag">{zh ? "会话覆盖" : "Override"}</span> : role.scope === "project" ? <span className="role-tag">{t("modelConfig.projectScope")}</span> : null}{role.builtin ? null : <span className="role-tag">{t("modelConfig.customRole")}</span>}</span>
                     </span>
                   </button>
                   <span className="role-model-section">
@@ -2634,11 +2694,11 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                           allowClear
                           catalogComplete={catalogComplete}
                           unavailableReason={role.issue?.detail}
-                          disabled={busy}
+                          disabled={roleBlocked}
                           groups={roleGroups(role.id)}
                           onChange={(primary) => { void saveRole(withRoleModel(role, primary, availableBySelector.get(primary))); }}
                         />
-                        <AppSelect className="effort-select" value={thinking.value} disabled={busy || thinking.disabled || Boolean(role.issue) || !role.primary} aria-label={t("modelConfig.thinkingEffort")} onChange={(event) => {
+                        <AppSelect className="effort-select" value={thinking.value} disabled={roleBlocked || thinking.disabled || Boolean(role.issue) || !role.primary} aria-label={t("modelConfig.thinkingEffort")} onChange={(event) => {
                           const { thinkingAdjustment: _mapping, ...next } = role as ModelRoleDraft;
                           if (event.target.value === "") delete next.thinking;
                           else next.thinking = event.target.value;
@@ -2649,12 +2709,18 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                         </AppSelect>
                   </span>
                   <span className="role-actions">
-                    {!role.builtin ? (
+                    {overridden ? (
+                      <button type="button" className="icon-btn small" aria-label={restoreLabel}
+                        disabled={roleBlocked || !sessionRoles.canRestore} data-tip={sessionRoles.canRestore ? restoreLabel : sessionRoles.unavailable}
+                        onClick={() => void sessionRoles.restore(role.id).catch(error => toast(hostErrorMessage(error, t("modelConfig.saveFailed"))))}>
+                        <Icon name="undo" extra="sm" />
+                      </button>
+                    ) : !sessionOnly && !role.builtin ? (
                       <button
                         type="button"
                         className="role-delete"
                         aria-label={t("modelConfig.deleteRoleAria", { name: role.name })}
-                        disabled={busy}
+                        disabled={roleBlocked}
                         onClick={(event) => { event.stopPropagation(); void deleteCustomRole(role.id); }}
                       >
                         <Icon name="trash" extra="sm" />
@@ -2723,7 +2789,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
                   <span>{t("modelConfig.selectRoleForModel", { model: assignSel })}</span>
                   <span className="spacer" />
                   {roles.map((role) => (
-                    <button type="button" key={role.id} className="btn small outline" onClick={() => { void saveRole({ ...role, primary: assignSel }); setAssignSel(null); }}>{role.alias}</button>
+                    <button type="button" key={role.id} disabled={roleBlocked} className="btn small outline" onClick={() => { void saveRole({ ...role, primary: assignSel }); setAssignSel(null); }}>{role.alias}</button>
                   ))}
                   <button type="button" className="icon-btn small" onClick={() => setAssignSel(null)}><Icon name="x" extra="sm" /></button>
                 </div>
@@ -2731,6 +2797,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
             </>
           )}
           </div>
+          <ModelBehaviorPanes context={modelContext} visible={shownTab === "roles" && !roleDraft} models={usable} onDirty={setInstructionsDirty} />
           <ModelSystemTemplates context={modelContext} visible={shownTab === "roles" && !roleDraft} models={usable} onDirty={setSystemTemplatesDirty} onSaved={() => { void refresh(); }} />
 </section>)}
         {visited.has("subagents") && (<section id="mcPanelSubagents" role="tabpanel" aria-labelledby="mcTabSubagents" hidden={shownTab !== "subagents"} {...tabPanelMotion("subagents")}>
@@ -2757,6 +2824,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
               client={client}
               preview={preview}
               webSearch={data.webSearch}
+              routingLocked={sessionOnly || sessionRoles.disabled}
+              onOpenRoles={() => setTab("roles")}
               runtimeAvailable={runtimeAvailable}
               capabilities={capabilities}
               loginAvailable={nativeAuth.canLogin}
@@ -2795,6 +2864,7 @@ const SessionOptionsPane = lazyPanel(() => import("./models/SessionOptionsPane")
 const AccountStatusPane = lazyPanel(() => import("./models/AccountStatusPane").then(module => ({ default: module.AccountStatusPane })));
 
 const ModelFrontierSection = lazyPanel(() => import("./models/ModelFrontierChart").then(module => ({ default: module.ModelFrontierSection })));
+const ModelBehaviorPanes = lazyPanel(() => import("./models/ModelBehaviorPanes").then(module => ({ default: module.ModelBehaviorPanes })));
 const ModelSystemTemplates = lazyPanel(() => import("./models/ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplates })));
 const ModelSystemTemplateInspector = lazyPanel(() => import("./models/ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplateInspector })));
 

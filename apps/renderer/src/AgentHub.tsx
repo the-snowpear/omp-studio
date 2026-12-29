@@ -30,10 +30,11 @@ import { type HubTab } from "./pageIntents";
 import { clearHubIntent, loadPersisted, persist, readHubIntent } from "./agents/hub/navigation";
 import { type HubAgent, type HubJob, type HubStatus, type HubView, type Modal, type Notice } from "./agents/hub/types";
 import { contractFor, capsFor, missingCap } from "./agents/hub/capabilities";
-import { STATUS_DOT, STATUS_LABEL, TABS, fmtClock, fmtCost, fmtDur, fmtNum, fromPreviewAgent, fromPreviewJob, hubChatTarget, hubComposerAgents, hubSelectorId, hubWord, linearSeq, sortByCreation, toHubAgent, toHubJob, treeGroups } from "./agents/hub/projection";
+import { activeHubAgent, HubAgentControls } from "./agents/hub/HubAgentControls";
+import { HubAgentOverview, HubTodoPlan } from "./agents/hub/HubAgentOverview";
+import { matchesHubAgent, STATUS_DOT, STATUS_LABEL, TABS, fmtClock, fmtCost, fmtDur, fmtNum, fromPreviewAgent, fromPreviewJob, hubChatTarget, hubComposerAgents, hubSelectorId, hubWord, linearSeq, sortByCreation, toHubAgent, toHubJob, treeGroups } from "./agents/hub/projection";
 import { hubFaceClass, useHubChatCloseMotion } from "./agents/hub/useHubChatMotion";
 import { AgentCard, EmptyBlock, KbdHint, TreeGroup } from "./agents/hub/AgentCards";
-import { HubAgentOverview } from "./agents/hub/HubAgentOverview";
 import { HubDossierHead, HubSigil, HubStatusPill } from "./agents/hub/HubDossier";
 import { HubJobRow, jobTreePositions, type HubJobTreePos } from "./agents/hub/HubJobRow";
 import { TaskAssignmentEditor, createTaskStep, type TaskAssignmentMode, type TaskStepDraft } from "./agents/TaskAssignmentEditor";
@@ -328,6 +329,7 @@ export function AgentHubPage({
         mainName: fixture.main.name,
         mainStatus: fixture.main.statusText,
         mainTask: fixture.main.task,
+        mainTodo: fixture.main.todoPlan,
         mainMeta: `${fixture.main.model} · ${fmtDur(fixture.main.durationMs)} · ctx ${fixture.main.contextPct}%`,
         runtimeLabel: fixture.runtimeLabel,
       };
@@ -368,9 +370,12 @@ export function AgentHubPage({
       list.push(agent.agentId);
       childMap.set(agent.parentAgentId, list);
     }
-    const all = source.map((agent) =>
-      toHubAgent(agent, childMap.get(agent.agentId) ?? []),
-    );
+    const workers = viewingLive ? snapshot?.vibe?.workerAgentIds : undefined;
+    const all = source.map((agent) => {
+      const row = toHubAgent(agent, childMap.get(agent.agentId) ?? []);
+      if (workers?.includes(agent.agentId)) row.vibeWorker = true;
+      return row;
+    });
     const main = all.find((agent) => agent.kind === "main");
     const roster = all.filter((agent) => agent.kind !== "main");
     const telemetry = snapshot?.telemetry;
@@ -407,15 +412,12 @@ export function AgentHubPage({
     };
   }, [preview, snapshot, agents, viewingLive, parentSessionId, zh]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return mapped.roster;
-    return mapped.roster.filter((agent) =>
-      `${agent.name} ${agent.id} ${agent.task} ${agent.kind} ${agent.modelRole ?? ""} ${agent.resolvedModel ?? ""}`
-        .toLowerCase()
-        .includes(q),
-    );
-  }, [mapped.roster, query]);
+  const filtered = useMemo(() => mapped.roster.filter(agent => matchesHubAgent(agent, query)), [mapped.roster, query]);
+  const controlScope = JSON.stringify([preview, workspaceId, parentSessionId ?? snapshot?.sessionId]);
+  const runtimeScope = JSON.stringify([snapshot?.runtimeId, snapshot?.runtimeEpoch, snapshot?.workerGeneration]);
+  useEffect(() => {
+    if (modal?.kind === "controls" && modal.scope !== controlScope) setModal(null);
+  }, [modal, controlScope]);
 
   const selectedAgent = mapped.roster.find((agent) => agent.id === selected);
   const caps = capsFor(
@@ -428,20 +430,10 @@ export function AgentHubPage({
     zh,
     marks,
   );
-  const killTarget =
-    modal?.kind === "kill"
-      ? mapped.roster.find((agent) => agent.id === modal.agentId)
-      : undefined;
-  const killCaps = capsFor(
-    killTarget,
-    connOnline,
-    capabilities,
-    client !== undefined,
-    preview,
-    viewingLive,
-    zh,
-    marks,
-  );
+  const stopWhy = !viewingLive ? contract.historicalWrite : preview ? (marks ? contract.previewWrite : "")
+    : !connOnline || !client ? (zh ? "未连接" : "Disconnected")
+    : missingCap(capabilities, "agent.stop") ? (zh ? "此 Runtime 不支持停止当前轮" : "This Runtime cannot stop a turn")
+    : !selectedAgent?.hasLiveSession || selectedAgent.source === "extension" ? (zh ? "没有可单独停止的回合" : "No independently stoppable turn") : undefined;
 
   const runCommand = useCallback(
     async <TName extends CommandName>(
@@ -513,16 +505,10 @@ export function AgentHubPage({
     [runCommand],
   );
 
-  const killAgent = useCallback(
-    (agent: HubAgent) => {
-      void runCommand(
-        "agent.kill",
-        { agentId: agent.id, expectedGeneration: agent.generation },
-        zhRef.current ? `${agent.name} 已结束` : `Stopped ${agent.name}`,
-      );
-    },
-    [runCommand],
-  );
+  const controlAgent = useCallback((agent: HubAgent, action: "stop" | "kill") => {
+    const { id, generation, name } = agent;
+    setModal({ kind: "controls", scope: controlScope, initial: { action, target: { id, generation, name } } });
+  }, [controlScope]);
 
   const draftSlot = useCallback(
     (id: string) => `${sessionKey}:${id}`,
@@ -873,6 +859,7 @@ export function AgentHubPage({
       const root = rootRef.current;
       if (!root || !root.isConnected || root.closest("[hidden], [inert], [aria-hidden='true']")) return;
       if (document.hidden || document.visibilityState === "hidden") return;
+      if (modal?.kind === "controls") return;
       if (modal) {
         if (
           event.key === "Escape" &&
@@ -959,7 +946,7 @@ export function AgentHubPage({
             event.preventDefault();
             if (commandBusy || busyCountRef.current > 0) break;
             if (caps.kill)
-              setModal({ kind: "kill", agentId: selectedAgent.id });
+              controlAgent(selectedAgent, "kill");
             else warn(caps.killWhy ?? contractFor(zhRef.current).kill);
           }
           break;
@@ -976,6 +963,7 @@ export function AgentHubPage({
   }, [
     caps.kill,
     caps.killWhy,
+    controlAgent,
     caps.open,
     caps.openWhy,
     caps.revive,
@@ -1165,7 +1153,8 @@ export function AgentHubPage({
     const tree = jobTreePositions(rows);
     const tally = (status: HubJob["status"]) => rows.filter((row) => row.job.status === status).length;
     const tallies = [
-      { status: "running", tone: "running", label: zh ? "运行中" : "Running", count: tally("running") + tally("queued") },
+      { status: "running", tone: "running", label: zh ? "运行中" : "Running", count: tally("running") },
+      { status: "queued", tone: "queued", label: zh ? "排队中" : "Queued", count: tally("queued") },
       { status: "completed", tone: "done", label: zh ? "已完成" : "Done", count: tally("completed") },
       { status: "failed", tone: "failed", label: zh ? "失败" : "Failed", count: tally("failed") },
       { status: "cancelled", tone: "muted", label: zh ? "已取消" : "Cancelled", count: tally("cancelled") },
@@ -1192,9 +1181,7 @@ export function AgentHubPage({
             <Icon name="lock" extra="sm" />
             {missingCap(capabilities, "job.cancel")
               ? contract.cancel
-              : zh
-                ? "取消走 runtime 确认门；运行中的 job 才可取消（owner-scoped）"
-                : "Cancellation goes through the runtime confirmation gate; only running jobs can be cancelled (owner-scoped)"}
+              : <>{zh ? "运行中或排队的作业需确认后取消。" : "Cancelling a running or queued job requires confirmation. "}{contract.cancelWarning}</>}
           </div>
         </div>
         {rows.length ? (
@@ -1503,6 +1490,7 @@ export function AgentHubPage({
                 · {zh ? "更新于" : "Updated"} {fmtClock(now)}
               </span>
             </div>
+            <HubTodoPlan plan={preview ? mapped.mainTodo : viewingLive ? snapshot?.todoPlan : undefined} zh={zh} />
           </div>
           <div className="hm-actions">
             <button
@@ -1545,6 +1533,11 @@ export function AgentHubPage({
               {zh ? "按父代理" : "By parent"}
             </button>
           </div>
+          <button type="button" className="btn small outline" disabled={commandBusy || !mapped.roster.some(activeHubAgent)}
+            data-tip={zh ? "引导、停止当前轮、终止或切换模型" : "Steer, stop a turn, kill or switch models"}
+            onClick={() => setModal({ kind: "controls", scope: controlScope })}>
+            <Icon name="check" extra="sm" />{zh ? "多选代理" : "Select agents"}
+          </button>
           {deckView ? null : <>
           <div className="hub-status-counts">
             {(["running", "idle", "parked", "aborted", "released"] as const)
@@ -1710,9 +1703,11 @@ export function AgentHubPage({
                             }
                             onOpen={() => openChat(selectedAgent.id)}
                             onRevive={() => reviveAgent(selectedAgent)}
+                            onStop={activeHubAgent(selectedAgent) ? () => controlAgent(selectedAgent, "stop") : undefined}
+                            stopWhy={stopWhy}
                             onKill={() => {
                               if (!caps.kill) warn(caps.killWhy ?? contract.kill);
-                              else setModal({ kind: "kill", agentId: selectedAgent.id });
+                              else controlAgent(selectedAgent, "kill");
                             }}
                             onRelease={() => releaseAgent(selectedAgent)}
                           />
@@ -1781,7 +1776,11 @@ export function AgentHubPage({
           {...(parentSessionId ? { sessionId: parentSessionId } : {})}
         />
       </WorkspacePanel>
-      {modal ? (
+      {modal?.kind === "controls" && modal.scope === controlScope && <HubAgentControls
+        roster={mapped.roster} client={client} capabilities={capabilities} sessionId={snapshot?.sessionId} runtimeScope={runtimeScope}
+        viewingLive={viewingLive} online={connOnline && runtimeConnected !== false} initial={modal.initial} onClose={() => setModal(null)}
+      />}
+      {modal?.kind === "spawn" ? (
         <div
           className="modal-backdrop"
           role="presentation"
@@ -1790,22 +1789,13 @@ export function AgentHubPage({
           }}
         >
           <div
-            className={`modal hub-modal${modal.kind === "spawn" ? " is-spawn" : ""}`}
+            className="modal hub-modal is-spawn"
             role="dialog"
             aria-modal="true"
-            aria-label={
-              modal.kind === "spawn"
-                ? zh
-                  ? "创建代理"
-                  : "New Agent"
-                : zh
-                  ? "结束任务"
-                  : "End task"
-            }
+            aria-label={zh ? "创建代理" : "New Agent"}
             onMouseDown={(event) => event.stopPropagation()}
           >
-            {modal.kind === "spawn" ? (
-              <>
+            <>
                 <div className="modal-head">
                   <b>{zh ? "创建代理" : "New Agent"}</b>
                   <button
@@ -1942,68 +1932,7 @@ export function AgentHubPage({
                         : "Create and start"}
                   </button>
                 </div>
-              </>
-            ) : (
-              <>
-                <div className="modal-head">
-                  <b>{zh ? "结束任务？" : "End task?"}</b>
-                  <button
-                    className="icon-btn small"
-                    type="button"
-                    aria-label={zh ? "关闭" : "Close"}
-                    data-tip={zh ? "关闭" : "Close"}
-                    onClick={() => setModal(null)}
-                  >
-                    <Icon name="x" extra="sm" />
-                  </button>
-                </div>
-                <div className="modal-body">
-                  <div
-                    className="small"
-                    style={{ color: "var(--text-2)", lineHeight: 1.6 }}
-                  >
-                    {zh ? (
-                      <>
-                        确定结束
-                        {killTarget?.name ? `「${killTarget.name}」` : "这个任务"}
-                        吗？结束后无法恢复。
-                      </>
-                    ) : (
-                      <>
-                        Are you sure you want to end{" "}
-                        {killTarget?.name ? `"${killTarget.name}"` : "this task"}?
-                        This cannot be undone.
-                      </>
-                    )}
-                    {killCaps.killWhy ? (
-                      <div style={{ marginTop: 8 }}>{killCaps.killWhy}</div>
-                    ) : null}
-                  </div>
-                </div>
-                <div className="modal-foot">
-                  <button
-                    className="btn outline"
-                    type="button"
-                    onClick={() => setModal(null)}
-                  >
-                    {zh ? "取消" : "Cancel"}
-                  </button>
-                  <button
-                    className="btn danger solid"
-                    type="button"
-                    disabled={!killCaps.kill || commandBusy}
-                    onClick={() => {
-                      if (killTarget && killCaps.kill) {
-                        killAgent(killTarget);
-                        setModal(null);
-                      }
-                    }}
-                  >
-                    Kill
-                  </button>
-                </div>
-              </>
-            )}
+            </>
           </div>
         </div>
       ) : null}

@@ -49,6 +49,7 @@ export function projectAvailableRuntimeModel(model: Model, discovery?: ProviderD
 		...(model.providerType === undefined ? {} : { providerType: model.providerType }),
 		...(model.transport === undefined ? {} : { transport: model.transport }),
 		...(model.supportsComputerUse === undefined ? {} : { supportsComputerUse: model.supportsComputerUse }),
+		...(model.supportsDoses === undefined ? {} : { supportsDoses: model.supportsDoses }),
 		...(model.hostedImage === undefined ? {} : { hostedImage: model.hostedImage }),
 		...(model.maxContextWindow === undefined ? {} : { maxContextWindow: model.maxContextWindow }),
 		...(model.imageCountBudget === undefined ? {} : { imageCountBudget: model.imageCountBudget }),
@@ -231,6 +232,12 @@ export class StudioModelRosterService {
 			operation.limit ?? 200,
 			available.length,
 		);
+		// Return the current generation without waiting for the slowest provider.
+		// The registry owns freshness, retry cooldowns, single-flight and offline behavior.
+		if (operation.revalidate)
+			void registry.refreshIfStale().catch(() => {
+				// Keep the last usable catalog visible. Explicit refresh reports failures.
+			});
 		return { ...page, providerEngines: registry.describeProviderEngines(available.map(model => model.provider)) };
 	}
 

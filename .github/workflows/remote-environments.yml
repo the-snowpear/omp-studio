@@ -24,7 +24,7 @@ permissions:
   actions: read
 
 env:
-  BUN_VERSION: "1.4.4"
+  BUN_VERSION: "1.5.0"
   OMP_RUNTIME_CHANNEL: stable
 
 jobs:

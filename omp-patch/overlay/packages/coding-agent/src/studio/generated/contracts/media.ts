@@ -59,6 +59,7 @@ export interface MediaModelChoice {
 	api: string;
 	local: boolean;
 	parameters: string[];
+	maxInputImages?: number;
 	formats?: string[];
 	voices?: Array<{
 		id: string;

@@ -1849,7 +1849,7 @@ function projectContent(value: unknown, fallbackPrefix: string): ConversationCon
     if (item.type === "text" && typeof item.text === "string") {
       blocks.push({ type: "text", text: shortenHomePath(item.text) });
     } else if (item.type === "thinking" && typeof item.thinking === "string") {
-      blocks.push({ type: "thinking", text: shortenHomePath(item.thinking) });
+      blocks.push({ type: "thinking", text: shortenHomePath(item.thinking), ...(item.titles === true && { titles: true }) });
     } else if (item.type === "toolCall" && typeof item.id === "string" && typeof item.name === "string") {
       const publicId = publicConversationToolCallId(item.id, `${fallbackPrefix}:${blocks.length}`);
       const toolName = sanitizeText(item.name, CONVERSATION_LIMITS.TOOL_NAME_MAX_CHARS);

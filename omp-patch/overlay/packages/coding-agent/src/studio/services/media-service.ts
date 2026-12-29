@@ -2,6 +2,7 @@ import { cfgTtsLocalVoice } from "../../tts/settings";
 import { randomUUID } from "node:crypto";
 import { generateImage, isImageGenerationApi, type Model } from "@oh-my-pi/pi-ai";
 import { ProviderHttpError } from "@oh-my-pi/pi-ai/error";
+import { STENCIL_MAX_EDIT_IMAGES, XAI_MAX_EDIT_IMAGES } from "@oh-my-pi/pi-ai/images/openai-images";
 import {
 	isSpeechApi,
 	SPEECH_FORMAT_MIME_TYPES,
@@ -106,7 +107,16 @@ export function describeMediaModel(model: Model): MediaModelChoice | undefined {
 		return {
 			...base,
 			kind: "image",
-			...(model.api === "openai-images" ? { extraBodySupported: true } : {}),
+			...(model.api === "openai-images"
+				? {
+						extraBodySupported: true,
+						...(model.provider === "stencil"
+							? { maxInputImages: STENCIL_MAX_EDIT_IMAGES }
+							: model.provider === "xai" || model.provider === "xai-oauth"
+								? { maxInputImages: XAI_MAX_EDIT_IMAGES }
+								: {}),
+					}
+				: {}),
 			parameters: [
 				"prompt",
 				"inputArtifacts",

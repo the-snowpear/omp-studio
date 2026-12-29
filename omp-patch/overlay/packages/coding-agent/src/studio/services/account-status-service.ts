@@ -6,9 +6,18 @@ import { cfgRetryUsageReservePct, resetWindowSettings } from "../../session/sett
 import { logoutCredential } from "../../slash-commands/helpers/logout";
 import { createHash } from "node:crypto";
 import type { OAuthAccountSummary, ResetCreditAccountStatus, UsageReport } from "@oh-my-pi/pi-ai";
-import { resolveUsedFraction, usageSubscriptionPlan } from "@oh-my-pi/pi-ai/usage";
+import {
+	isSpendableResetCredit,
+	resolveUsedFraction,
+	usageSubscriptionPlan,
+	type UsageResetCredit,
+} from "@oh-my-pi/pi-ai/usage";
+import { resetAccountLockKey } from "../../session/codex-auto-reset";
+import { resetLockPath, withResetFence } from "../../session/reset-fence";
 import type { AgentSession } from "../../session/agent-session";
 import type {
+	AccountResetOutcome,
+	AccountResetRedemption,
 	AccountQuotaWindow,
 	AccountQuotaScope,
 	AccountResetPolicy,
@@ -63,7 +72,12 @@ function googlePlanCosts(session: AgentSession) {
 }
 export function projectQuota(report: UsageReport, details = false): AccountQuotaWindow[] {
 	return report.limits.slice(0, 64).map(limit => {
-		const fraction = resolveUsedFraction(limit);
+		const { used, limit: allowance } = limit.amount;
+		// Some providers cap the normalized meter at 1 even when they bill overage.
+		const fraction =
+			finite(used) && finite(allowance) && allowance > 0 && used > allowance
+				? used / allowance
+				: resolveUsedFraction(limit);
 		const scope: AccountQuotaScope = { provider: clean(limit.scope.provider) };
 		for (const key of ["accountId", "projectId", "orgId", "modelId", "tier", "windowId", "sharedGroup"] as const) {
 			const value = limit.scope[key];
@@ -78,7 +92,7 @@ export function projectQuota(report: UsageReport, details = false): AccountQuota
 				unit: limit.amount.unit,
 				...(finite(limit.amount.used) ? { used: limit.amount.used } : {}),
 				...(finite(limit.amount.limit) ? { limit: limit.amount.limit } : {}),
-				...(finite(limit.amount.remaining) ? { remaining: limit.amount.remaining } : {}),
+				...(Number.isFinite(limit.amount.remaining) ? { remaining: limit.amount.remaining } : {}),
 			},
 			...(details
 				? {
@@ -97,15 +111,72 @@ export function projectQuota(report: UsageReport, details = false): AccountQuota
 		};
 	});
 }
-function resetStatus(status: ResetCreditAccountStatus | undefined, fetched: boolean): AccountResetStatus {
-	if (!status || status.error) return { state: fetched ? "unavailable" : "unfetched", credits: [] };
+function reportDetails(report?: UsageReport) {
+	return {
+		subscriptionPlan: usageSubscriptionPlan(report),
+		...(report?.notes?.length ? { notes: report.notes.slice(0, 16).map(clean).filter(Boolean) } : {}),
+	};
+}
+
+const resetProviders = ["anthropic", "openai-codex", "stencil"];
+const creditRef = (revision: string, row: ResetCreditAccountStatus, id: string) =>
+	"credit-" +
+	createHash("sha256")
+		.update(JSON.stringify([revision, row.provider, row.credentialId, id]))
+		.digest("hex")
+		.slice(0, 32);
+
+function spendable(row: ResetCreditAccountStatus, credit: UsageResetCredit): boolean {
+	if (
+		row.error ||
+		!resetAccountLockKey(row) ||
+		!credit.id?.trim() ||
+		row.availableCount < 1 ||
+		row.eligible === false ||
+		row.redeemableCount === 0 ||
+		credit.usable === false ||
+		(credit.status !== undefined && credit.status !== "available") ||
+		!isSpendableResetCredit(credit) ||
+		(row.cooldownUntil && Date.parse(row.cooldownUntil) > Date.now()) ||
+		row.credits.filter(other => other.id === credit.id).length !== 1
+	)
+		return false;
+	if (row.provider === "openai-codex") return true;
+	if (!credit.usable || !(row.redeemableCount && row.redeemableCount > 0)) return false;
+	return (
+		row.provider === "stencil" ||
+		(row.provider === "anthropic" && row.eligible === true && row.nextCreditId === credit.id)
+	);
+}
+
+function resetStatus(
+	status: ResetCreditAccountStatus | undefined,
+	fetched: boolean,
+	revision: string | undefined,
+	pending: boolean,
+	retryAt?: number,
+): AccountResetStatus {
+	const flags = { ...(pending ? { pending } : {}), ...(retryAt ? { retryAt } : {}) };
+	if (!status || status.error) return { state: fetched ? "unavailable" : "unfetched", credits: [], ...flags };
 	return {
 		state: "available",
+		...flags,
+		...(status.reason ? { reason: clean(status.reason) } : {}),
+		...(status.cooldownUntil ? { cooldownUntil: clean(status.cooldownUntil) } : {}),
 		availableCount: status.availableCount,
 		...(status.redeemableCount === undefined ? {} : { redeemableCount: status.redeemableCount }),
 		...(status.eligible === undefined ? {} : { eligible: status.eligible }),
 		credits: status.credits.slice(0, 64).map(credit => ({
-			title: clean(credit.title ?? credit.program ?? "Saved reset"),
+			...(revision && credit.id
+				? {
+						creditId: creditRef(revision, status, credit.id),
+						redeemable: !pending && !retryAt && spendable(status, credit),
+						next: status.nextCreditId === credit.id,
+					}
+				: {}),
+			...(credit.blocking?.length ? { blocking: credit.blocking.slice(0, 32).map(clean) } : {}),
+			...(credit.grantedAt ? { grantedAt: clean(credit.grantedAt) } : {}),
+			title: clean(credit.title ?? credit.program ?? ""),
 			...(credit.status ? { status: clean(credit.status) } : {}),
 			...(credit.expiresAt ? { expiresAt: clean(credit.expiresAt) } : {}),
 			...(finite(credit.remainingCount) ? { remainingCount: credit.remainingCount } : {}),
@@ -116,9 +187,13 @@ function resetStatus(status: ResetCreditAccountStatus | undefined, fetched: bool
 	};
 }
 
-/** Read-only quota/reset status. Does not call AgentSession's auto-redemption heartbeat. */
+/** Quota reads bypass AgentSession's auto-redemption heartbeat. Only redeem() can spend. */
 export class StudioAccountStatusService {
 	#reports: UsageReport[] = [];
+	#revision = crypto.randomUUID();
+	#redeeming = false;
+	#pending = new Map<string, UsageResetCredit>();
+	#retryAt = new Map<string, number>();
 	#generation = 0;
 	#resets: ResetCreditAccountStatus[] = [];
 	#refreshedAt: number | undefined;
@@ -227,8 +302,132 @@ export class StudioAccountStatusService {
 		throw new SessionControlError("INVALID_ARGUMENT", "Select a native saved-reset window policy");
 	}
 
+	async #listCredits(provider: string, signal: AbortSignal): Promise<ResetCreditAccountStatus[]> {
+		const auth = this.session.modelRegistry.authStorage;
+		if (!auth.oauth.accounts(provider).length) return [];
+		// Discovery can be rate-limited independently of usage. Retain the last balance
+		// during the hold, but never treat it as a current offer or settlement proof.
+		const previous = this.#resets.filter(row => row.provider === provider);
+		if ((this.#retryAt.get(provider) ?? 0) > Date.now()) return previous;
+		this.#retryAt.delete(provider);
+		const rows = await auth.resets.list({
+			provider,
+			sessionId: this.session.sessionId,
+			signal,
+			baseUrlResolver: candidate => this.session.modelRegistry.getProviderBaseUrl?.(candidate),
+		});
+		const delays = rows.flatMap(row => (finite(row.retryAfterMs) ? [row.retryAfterMs || 60_000] : []));
+		if (delays.length) {
+			this.#retryAt.set(provider, Date.now() + Math.max(...delays));
+			return rows.map(row =>
+				row.retryAfterMs === undefined
+					? row
+					: (previous.find(
+							item =>
+								item.credentialId === row.credentialId &&
+								resetAccountLockKey(item) === resetAccountLockKey(row),
+						) ?? row),
+			);
+		}
+		return rows;
+	}
+
+	async redeem(input: AccountResetRedemption): Promise<AccountResetOutcome> {
+		const { sessionId, provider, credentialId, creditId } = input;
+		const refused = (code: string): AccountResetOutcome => ({ state: "refused", code });
+		if (sessionId !== this.session.sessionId || !input.confirmed) return refused("offer_changed");
+		if (this.#redeeming || this.#refreshing) return refused("reset_in_progress");
+		const rows = this.#resets.filter(row => row.provider === provider && row.credentialId === credentialId);
+		const row = rows.length === 1 ? rows[0] : undefined;
+		const key = row && resetAccountLockKey(row);
+		const credit = row?.credits.find(item => creditRef(this.#revision, row, item.id) === creditId);
+		if (!row || !key || !credit || !spendable(row, credit) || this.#pending.has(key) || this.#retryAt.has(provider))
+			return refused("offer_changed");
+
+		// Retire every reference for this account before the first await, including on transport loss.
+		this.#redeeming = true;
+		this.#resets = this.#resets.filter(item => item !== row);
+		const generation = this.#generation;
+		let sent = false;
+		try {
+			return await withResetFence<AccountResetOutcome>(
+				resetLockPath(key),
+				async () => refused("fenced"),
+				async mark => {
+					const auth = this.session.modelRegistry.authStorage;
+					await auth.credentials.reload();
+					const live = (await this.#listCredits(provider, AbortSignal.timeout(10_000))).filter(
+						item => item.provider === provider && item.credentialId === credentialId,
+					);
+					const current = live.length === 1 ? live[0] : undefined;
+					if (!current || current.error || this.#retryAt.has(provider)) return refused("credit_list_failed");
+					const grant = current.credits.find(item => item.id === credit.id);
+					const account = auth.oauth
+						.accounts(provider, sessionId)
+						.find(item => item.credentialId === credentialId);
+					if (
+						!account ||
+						resetAccountLockKey({ ...account, provider }) !== key ||
+						resetAccountLockKey(current) !== key ||
+						current.availableCount !== row.availableCount ||
+						current.nextCreditId !== row.nextCreditId ||
+						!grant ||
+						!spendable(current, grant) ||
+						grant.remainingCount !== credit.remainingCount ||
+						grant.expiresAt !== credit.expiresAt ||
+						grant.program !== credit.program ||
+						JSON.stringify(grant.clears) !== JSON.stringify(credit.clears) ||
+						generation !== this.#generation ||
+						sessionId !== this.session.sessionId
+					)
+						return refused("offer_changed");
+					const { outcome } = await mark(async () => {
+						if (generation !== this.#generation || sessionId !== this.session.sessionId)
+							return { ok: false, code: "offer_changed" };
+						sent = true;
+						this.#pending.set(key, credit);
+						const { email, accountId, orgId } = current;
+						return this.session.redeemResetCredit(
+							{ provider, credentialId, creditId: grant.id, email, accountId, orgId },
+							AbortSignal.timeout(15_000),
+						);
+					});
+					if (outcome.ok)
+						return { state: "redeemed", code: "reset", cleared: outcome.cleared?.slice(0, 32).map(clean) };
+					if (
+						[
+							"no_credit",
+							"ineligible",
+							"nothing_to_reset",
+							"cooldown",
+							"offer_changed",
+							"no_account",
+							"credit_list_failed",
+							"account_unavailable",
+							"unsupported_provider",
+							"credit_choice_required",
+							"unavailable",
+							"reset_in_progress",
+							"already_redeemed",
+						].includes(outcome.code) ||
+						/^http_4\d\d$/u.test(outcome.code)
+					) {
+						this.#pending.delete(key);
+						return refused(outcome.code);
+					}
+					return { state: "unknown", code: "reset_unconfirmed" };
+				},
+			);
+		} catch {
+			return sent ? { state: "unknown", code: "reset_unconfirmed" } : refused("credit_list_failed");
+		} finally {
+			this.#redeeming = false;
+		}
+	}
+
 	dispose(): void {
 		this.#generation++;
+		this.#resets = [];
 		this.#abort?.abort();
 	}
 	async logout(sessionId: string, id: string): Promise<{ loggedOut: true; signOutError?: string }> {
@@ -260,30 +459,43 @@ export class StudioAccountStatusService {
 	}
 	async get(refresh = false, details = false): Promise<AccountStatusResult> {
 		const auth = this.session.modelRegistry.authStorage;
-		if (refresh) {
+		if (refresh && !this.#redeeming) {
 			this.#refreshing ??= (async () => {
 				const generation = this.#generation;
 				const controller = new AbortController();
 				this.#abort = controller;
 				const timer = setTimeout(() => controller.abort(), 30000);
 				try {
-					const reports = auth.usage
-						.invalidate(undefined, controller.signal)
-						.then(() => auth.usage.reports({ signal: controller.signal }));
+					const reports = auth.usage.invalidate(undefined, controller.signal).then(() =>
+						auth.usage.reports({
+							signal: controller.signal,
+							baseUrlResolver: provider => this.session.modelRegistry.getProviderBaseUrl?.(provider),
+						}),
+					);
 					const resets = Promise.all(
-						["anthropic", "openai-codex"].map(provider =>
-							auth.oauth.accounts(provider).length
-								? auth.resets
-										.list({ provider, sessionId: this.session.sessionId, signal: controller.signal })
-										.catch(() => [])
-								: Promise.resolve([]),
-						),
+						resetProviders.map(provider => this.#listCredits(provider, controller.signal).catch(() => [])),
 					);
 					const [usage, credits] = await Promise.allSettled([reports, resets]);
 					if (generation !== this.#generation) return;
 					this.#reports = usage.status === "fulfilled" ? (usage.value ?? []) : [];
 					this.#usageUnavailable = usage.status === "rejected" || usage.value === null;
+					this.#revision = crypto.randomUUID();
 					this.#resets = credits.status === "fulfilled" ? credits.value.flat() : [];
+					for (const row of this.#resets) {
+						const key = resetAccountLockKey(row);
+						if (!key || row.error || this.#retryAt.has(row.provider)) continue;
+						const prior = this.#pending.get(key);
+						if (!prior) continue;
+						const next = row.credits.find(credit => credit.id === prior.id);
+						if (
+							!next ||
+							!isSpendableResetCredit(next) ||
+							(next.remainingCount !== undefined &&
+								prior.remainingCount !== undefined &&
+								next.remainingCount < prior.remainingCount)
+						)
+							this.#pending.delete(key);
+					}
 					this.#refreshedAt = Date.now();
 				} finally {
 					clearTimeout(timer);
@@ -303,6 +515,7 @@ export class StudioAccountStatusService {
 		const assigned = new Set<UsageReport>();
 		for (const provider of providers) {
 			const native = auth.oauth.accounts(provider, this.session.sessionId);
+			const source = auth.keys.source(provider);
 			const model = this.session.model?.provider === provider ? this.session.model : undefined;
 			const tier = model && this.session.effectiveServiceTier?.(model) === "ultrafast" ? "ultrafast" : "priority";
 			const fastOffers = model ? serviceTierOffersByAccount(model, tier) : undefined;
@@ -334,6 +547,12 @@ export class StudioAccountStatusService {
 					!!groundingModels?.size;
 				const cost = planCosts?.get(account.credentialId);
 				const limits = report ? projectQuota(report, details || provider === "kiro") : [];
+				const key = resetAccountLockKey({ ...account, provider });
+				const resets = this.#resets.filter(
+					item => item.provider === provider && item.credentialId === account.credentialId,
+				);
+				const reset = resets.length === 1 ? resets[0] : undefined;
+				const sameOwner = !!key && !!reset && key === resetAccountLockKey(reset);
 				accounts.push({
 					...(cost === undefined ? {} : { equivalentListPriceUsd: cost.total }),
 					...(google ? { googleSearchGrounding: grounding } : {}),
@@ -360,11 +579,12 @@ export class StudioAccountStatusService {
 								},
 							}
 						: {}),
-					active: account.active,
-					activeCredential: account.active,
+					origin: "oauth",
+					active: account.active && source?.kind === "oauth",
+					activeCredential: account.active && source?.kind === "oauth" && !!model,
 					selection: stickyId === account.credentialId ? (sticky?.explicit ? "pinned" : "affinity") : "available",
 					credentialId: account.credentialId,
-					subscriptionPlan: usageSubscriptionPlan(report),
+					...reportDetails(report),
 					resetPolicies: this.#resetPolicies(provider),
 					limits: google
 						? limits.map(limit => {
@@ -380,30 +600,44 @@ export class StudioAccountStatusService {
 						: limits,
 					...(report ? { reportedAt: report.fetchedAt } : {}),
 					resets: resetStatus(
-						this.#resets.find(item => item.provider === provider && item.credentialId === account.credentialId),
+						reset && resetAccountLockKey(reset) && !sameOwner ? undefined : reset,
 						this.#refreshedAt !== undefined,
+						details && sameOwner ? this.#revision : undefined,
+						!!key && this.#pending.has(key),
+						this.#retryAt.get(provider),
 					),
 				});
 			}
-			const source = auth.keys.source(provider);
 			const keyReports = this.#reports.filter(report => report.provider === provider && !assigned.has(report));
 			const keys = auth.credentials.list(provider).filter(row => row.credential.type === "api_key");
-			for (const key of keys.length ? keys : !native.length && source ? [undefined] : []) {
+			const override = source && (source.kind === "env" || source.kind === "config" || source.kind === "runtime");
+			for (const key of override || (!keys.length && !native.length && source) ? [...keys, undefined] : keys) {
 				const credentialId = key?.id;
-				const matches = keyReports.filter(report => report.metadata?.credentialId === credentialId);
+				const matches = keyReports.filter(
+					report =>
+						report.metadata?.credentialId === credentialId && (credentialId !== undefined || !native.length),
+				);
 				const report = matches.sort((left, right) => right.fetchedAt - left.fetchedAt)[0];
 				if (report) matches.forEach(row => assigned.add(row));
 				const active =
-					credentialId === undefined ? this.session.model?.provider === provider : credentialId === stickyId;
+					credentialId === undefined
+						? !!model && !!override
+						: source?.kind === "api_key" && credentialId === stickyId;
 				accounts.push({
 					id: accountId(provider, credentialId === undefined ? "key" : String(credentialId)),
 					provider,
 					label: typeof report?.metadata?.email === "string" ? clean(report.metadata.email) : provider,
 					source: key || source?.concrete ? "api-key" : "ambient",
+					origin: key
+						? key.credential.type === "api_key" && key.credential.source === "login"
+							? "login"
+							: "api_key"
+						: source?.kind,
+					...(!key && source?.kind === "env" && source.envVar ? { envVar: clean(source.envVar) } : {}),
 					active,
-					activeCredential: active,
+					activeCredential: active && !!model,
 					credentialId,
-					subscriptionPlan: usageSubscriptionPlan(report),
+					...reportDetails(report),
 					limits: report ? projectQuota(report, details || provider === "kiro") : [],
 					...(report ? { reportedAt: report.fetchedAt } : {}),
 					resets: { state: "unfetched", credits: [] },
@@ -414,14 +648,19 @@ export class StudioAccountStatusService {
 			.filter(report => !assigned.has(report))
 			.map(report => ({
 				provider: report.provider,
+				...reportDetails(report),
 				reportedAt: report.fetchedAt,
 				limits: projectQuota(report, details),
 			}));
+		// The same informational description as native /status, not an account selection key.
+		const provider = this.session.model?.provider;
+		const description = details && provider ? auth.keys.describe?.(provider, this.session.sessionId) : undefined;
 		const result: AccountStatusResult = {
+			...(provider && description ? { currentSource: { provider, description: clean(description) } } : {}),
 			accounts: accounts.slice(0, 200),
 			unassigned: unassigned.slice(0, 200),
 			...(this.#refreshedAt === undefined ? {} : { refreshedAt: this.#refreshedAt }),
-			refreshing: this.#refreshing !== undefined,
+			refreshing: this.#refreshing !== undefined || this.#redeeming,
 			usageUnavailable: this.#usageUnavailable,
 			truncated: accounts.length > 200 || unassigned.length > 200,
 		};

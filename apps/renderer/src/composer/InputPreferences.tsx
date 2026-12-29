@@ -4,12 +4,17 @@ import type { InputPreferences, StudioRuntimeSettingsSnapshot } from "@omp-studi
 
 export const DEFAULT_INPUT_PREFERENCES: InputPreferences = {
   "paste.largeMenuThreshold": 100,
+  "paste.autoFileThreshold": 2000,
   "tools.approvalKeys": "default",
   "input.confirmClear": "off",
   "input.confirmExit": "off",
   "input.confirmInterrupt": false,
   "input.continueShortcuts": [".", "c"],
 };
+
+// Until the scoped read arrives, don't create files on the strength of a default
+// or of a previous connection. Legacy Hosts can omit the automatic cutoff.
+const PENDING_INPUT_PREFERENCES = { ...DEFAULT_INPUT_PREFERENCES, "paste.autoFileThreshold": 0 };
 
 export const InputPreferencesContext = createContext<InputPreferences>(DEFAULT_INPUT_PREFERENCES);
 export const useInputPreferences = () => useContext(InputPreferencesContext);
@@ -21,35 +26,32 @@ export function useWorkspaceInputPreferences(
   preview: boolean,
   scopeKey?: string,
 ) {
-  const [configured, setConfigured] = useState({ scopeKey, values: DEFAULT_INPUT_PREFERENCES });
+  const [configured, setConfigured] = useState<{ client: StudioClient; scopeKey: string | undefined; values: InputPreferences }>();
   const generation = useRef(0);
   useEffect(() => {
-    const epoch = ++generation.current;
     if (!visible || preview) {
-      if (preview) setConfigured({ scopeKey, values: DEFAULT_INPUT_PREFERENCES });
-      return () => { generation.current++; };
+      setConfigured(undefined);
+      return;
     }
-    let active = true;
     const read = () => {
       const requestEpoch = ++generation.current;
-      void client.query("composer.preferences.get", {}).then(result => {
-        if (active && generation.current === requestEpoch) setConfigured({ scopeKey, values: result });
+      void client.query("composer.preferences.get", { configuredOnly: true }).then(values => {
+        if (generation.current === requestEpoch) setConfigured({ client, scopeKey, values });
       }).catch(() => {
-        if (active && generation.current === requestEpoch) setConfigured({ scopeKey, values: DEFAULT_INPUT_PREFERENCES });
+        if (generation.current === requestEpoch) setConfigured(undefined);
       });
     };
     read();
     window.addEventListener("omp-input-preferences-changed", read);
     return () => {
-      active = false;
-      if (generation.current === epoch) generation.current++;
+      generation.current++;
       window.removeEventListener("omp-input-preferences-changed", read);
     };
   }, [client, visible, preview, scopeKey]);
 
   if (preview) return DEFAULT_INPUT_PREFERENCES;
-  const result = { ...(configured.scopeKey === scopeKey ? configured.values : DEFAULT_INPUT_PREFERENCES) };
-  for (const key of Object.keys(result) as (keyof InputPreferences)[]) {
+  const result = { ...(configured?.client === client && configured.scopeKey === scopeKey ? configured.values : PENDING_INPUT_PREFERENCES) };
+  for (const key of Object.keys(DEFAULT_INPUT_PREFERENCES) as (keyof InputPreferences)[]) {
     if (settings?.[key] !== undefined) Object.assign(result, { [key]: settings[key] });
   }
   return result;

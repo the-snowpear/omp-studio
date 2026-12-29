@@ -36,7 +36,7 @@ const defaultScheduler: FrameScheduler = typeof requestAnimationFrame === "funct
   ? { request: (callback) => requestAnimationFrame(callback), cancel: (handle) => cancelAnimationFrame(handle as number), now: () => performance.now() }
   : { request: (callback) => setTimeout(callback, 0), cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>), now: () => Date.now() };
 
-type MutableBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; text: string; pending: string[]; bytes: number; truncated: boolean };
+type MutableBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; titles?: true; text: string; pending: string[]; bytes: number; truncated: boolean };
 type MutableMessage = { readonly messageId: string; readonly turnId: string; readonly role: ConversationMessageItem["role"]; readonly createdAt: string; readonly blocks: Map<string, MutableBlock>; aborted: boolean; dirty: boolean; materialized?: LiveMessage };
 
 export type ConversationStoreSnapshot = { readonly state: ConversationState; readonly rows: readonly TimelineRow[] };
@@ -463,7 +463,9 @@ export class ConversationStore {
         if (block.blockType !== update.blockType) break;
         // A secret's settled prefix can change at block end. Replacements are
         // authoritative, including an empty snapshot and a formerly capped block.
-        const mode = (update as typeof update & { readonly updateMode?: "append" | "replace" }).updateMode;
+        const mode = update.updateMode;
+        if (update.blockType === "thinking" && update.titles === true) block.titles = true;
+        else if (mode === "replace") delete block.titles;
         if (mode === "replace") {
           const clipped = truncateUtf8(update.delta, LIVE_BLOCK_MAX_BYTES);
           block.text = clipped.text; block.pending = []; block.bytes = utf8ByteLength(clipped.text);
@@ -614,11 +616,12 @@ export class ConversationStore {
         break;
       }
       case "conversation.compaction.started": {
-        // Manual compaction starts after aborting the old turn, whose end may
-        // have been emitted while the Runtime's agent subscription was detached.
-        // Auto compaction still belongs to the running turn and must keep it open.
-        if (update.action === "compact") this.closeOpenTurns();
-        this.waitingForCompactionTurnEnd = update.action !== "compact";
+        // Only foreground manual passes detach the agent listener during abort.
+        // Legacy method names can also be automatic; only `compact` was unambiguous.
+        const manual = update.source === undefined ? update.action === "compact" : update.source === "manual";
+        const interruptsTurn = manual && !update.background;
+        if (interruptsTurn) this.closeOpenTurns();
+        this.waitingForCompactionTurnEnd = !interruptsTurn;
         this.compacting = { action: update.action }; this.markStructureChanged(false); break;
       }
       case "conversation.compaction.completed": if (update.item !== undefined && !hydratedIds?.has(update.item.itemId)) this.upsertItem(update.item); this.compacting = undefined; this.markStructureChanged(); break;
@@ -948,7 +951,7 @@ export class ConversationStore {
             block.text += block.pending.join("");
             block.pending = [];
           }
-          return { blockId: block.blockId, blockType: block.blockType, text: block.text, ...(block.truncated ? { truncated: true } : {}) };
+          return { blockId: block.blockId, blockType: block.blockType, text: block.text, ...(block.titles && { titles: true as const }), ...(block.truncated ? { truncated: true } : {}) };
         }), aborted: message.aborted };
         message.dirty = false;
       }

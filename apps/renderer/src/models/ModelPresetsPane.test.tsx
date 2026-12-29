@@ -82,6 +82,34 @@ it("does not repeat a completed preset change if the list refresh fails or an ol
   expect(command).toHaveBeenCalledExactlyOnceWith("models.presets.clear", { sessionId: "s" });
 });
 
+it("refreshes the list without resetting role drafts when deleting an inactive preset", async () => {
+  const capabilities = {
+    capabilities: ["models.presets.list", "models.presets.delete", "runtime.views.workbenchRead"].map(id => ({ id, grade: "stable" })),
+  } as ClientBootstrap["capabilityManifest"];
+  const models = ["coding-router", "coding-router:max"].map(id => ({ id, selector: `nanogpt/${id}` }));
+  const current = { name: "current", active: true, source: "global", roles: { plan: "nanogpt/coding-router:max" } };
+  const unused = { ...current, name: "unused", active: false };
+  const onChanged = vi.fn();
+  const client = {
+    query: vi.fn().mockResolvedValueOnce({ presets: [current, unused] }).mockResolvedValueOnce({ presets: [current] }).mockResolvedValue({ presets: [] }),
+    command: vi.fn(async () => ({ requestId: "delete" })),
+    getState: () => ({ commands: { delete: { requestId: "delete", status: "completed", result: { result: { outcome: "deleted" } } } } }),
+  } as unknown as StudioClient;
+  render(<I18nProvider forcedLanguage="en"><ModelPresetsPane client={client} sessionId="s" available
+    capabilities={capabilities} models={models} onChanged={onChanged} /></I18nProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "unused" }));
+  const remove = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  };
+  remove();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "unused" })).toBeNull());
+  expect(screen.getByRole("list", { name: "Role chain" }).textContent).toContain("coding-router:max");
+  expect(onChanged).not.toHaveBeenCalled();
+  remove();
+  await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+});
+
 it("invalidates the pending save confirmation when the preset name changes", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const client = { command: vi.fn() } as unknown as StudioClient;
@@ -95,4 +123,34 @@ it("invalidates the pending save confirmation when the preset name changes", asy
   fireEvent.change(name, { target: { value: "weekend" } });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(client.command).not.toHaveBeenCalled();
+});
+
+it("blocks legacy preset switches in session storage and drops an old transcript's confirmation and name", async () => {
+  const query = vi.fn(async () => ({
+    presets: [{ name: "everyday", active: true, source: "global", roles: { default: "a/b" } }], canClear: true,
+  }));
+  const command = vi.fn();
+  const client = { query, command } as unknown as StudioClient;
+  const page = (sessionId: string, modern: boolean) => {
+    const ids = ["runtime.views.workbenchRead", "models.presets.list", "models.presets.clear", "models.presets.apply"];
+    if (modern) ids.push("session.modelRoles.get");
+    const capabilities = { capabilities: ids.map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+    return <I18nProvider forcedLanguage="en">
+      <ModelPresetsPane client={client} sessionId={sessionId} available capabilities={capabilities} sessionStorage />
+    </I18nProvider>;
+  };
+  const view = render(page("first", true));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "private" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Apply preset" }));
+  expect(screen.getByRole("dialog").textContent).toContain("without changing the startup preset");
+  view.rerender(page("second", false));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("");
+  for (const name of ["Apply preset", "Stop using preset"]) {
+    const button = await screen.findByRole("button", { name });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+  }
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(command).not.toHaveBeenCalled();
 });

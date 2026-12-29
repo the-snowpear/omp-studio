@@ -1,3 +1,5 @@
+import { runtimeText } from "./locale";
+
 export interface AgentModelInspection {
 	agentId: string;
 	source: "live" | "saved" | "starting";
@@ -14,7 +16,7 @@ export interface AgentModelInspection {
 }
 export type AgentModelOperation =
 	| { kind: "agent.model.inspect"; sessionId: string; agentId: string }
-	| { kind: "agent.model.set"; sessionId: string; agentId: string; model: string }
+	| { kind: "agent.model.set"; sessionId: string; agentId: string; model: string; expectedGeneration?: number }
 	| { kind: "agent.effort.set"; sessionId: string; agentId: string; effort: string };
 export interface AgentModelResultMap {
 	"agent.model.inspect": AgentModelInspection;
@@ -38,6 +40,13 @@ export function validateAgentModelOperation(value: unknown): void {
 	if (typeof row.kind !== "string" || !isAgentModelKind(row.kind)) throw new Error("Unknown agent model operation");
 	text(row.sessionId);
 	text(row.agentId);
-	if (row.kind === "agent.model.set") text(row.model);
+	if (row.kind === "agent.model.set") {
+		text(row.model);
+		if (
+			row.expectedGeneration !== undefined &&
+			(!Number.isSafeInteger(row.expectedGeneration) || (row.expectedGeneration as number) < 1)
+		)
+			throw new Error(runtimeText("代理运行代次无效", "Invalid agent generation"));
+	}
 	if (row.kind === "agent.effort.set") text(row.effort);
 }

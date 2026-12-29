@@ -30,6 +30,7 @@ export interface WebAdapterOptions {
   cookieName?: string;
   rememberedSessions?: readonly RememberedWebSession[];
   saveSessions?: (sessions: RememberedWebSession[]) => Promise<void>;
+  beforeQuery?: (request: IncomingMessage, query: ClientQueryRequest) => void;
   beforeCommand?: (request: IncomingMessage, command: ClientCommandRequest) => void;
   onRevoked?: (deviceId: string) => void;
   onPaired?: () => Promise<void>;
@@ -275,6 +276,7 @@ export class LoopbackWebAdapter {
         const target = this.target(req, auth[1]);
         const input = await this.body(req) as ClientQueryRequest;
         if (controller.signal.aborted) return;
+        this.#options.beforeQuery?.(req, input);
         const response = await target.query(input, controller.signal);
         if (!res.destroyed) json(res, 200, response);
         return;

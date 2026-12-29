@@ -297,6 +297,7 @@ button.tc-error-banner { cursor: pointer; }
   .think-float-actions { pointer-events: auto; }
 }
 .think-card .think-scroll { max-height: 300px; }
+.think-titles { white-space: pre-line; overflow-wrap: anywhere; line-height: 1.7; color: var(--text-2); }
 .batch-sum .batch-chev { flex: none; margin-inline-start: auto; color: var(--glyph-faint); transition: transform var(--dur-fast) var(--ease); }
 .batch-sum[aria-expanded="true"] .batch-chev { transform: rotate(180deg); }
 .batch-sum .chip, .batch-truncated { font-size: var(--fs-11); flex: none; white-space: nowrap; }

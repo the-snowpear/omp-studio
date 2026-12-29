@@ -60,3 +60,32 @@ it("defers reference thumbnails until drawer opens and clears video-only aspect 
   const review = screen.getByLabelText("确认媒体请求");
   expect(review.textContent).not.toContain("21:9");
 });
+
+it("keeps selected references and asks for fewer when switching to Stencil Grok", () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  function Gallery() {
+    const catalog = useMediaCatalog(client);
+    const image = catalog.inputs.find(row => row.kind === "image")!;
+    const inputs = Array.from({ length: 6 }, (_, i) => ({ ...image, artifactId: `image-${i}`, name: `ref-${i}.png` }));
+    return <MediaWorkbench client={client} available={false} catalog={{ ...catalog, inputs }} onArtifactsChanged={() => {}} />;
+  }
+  const page = (lang: "zh" | "en") => <I18nProvider forcedLanguage={lang}>
+    <PreviewModeProvider switchEnabled><Gallery /></PreviewModeProvider>
+  </I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click(screen.getByRole("button", { name: /参考图片/ }));
+  for (const checkbox of screen.getAllByRole("checkbox", { name: /ref-/ })) fireEvent.click(checkbox);
+  fireEvent.click(screen.getByText("使用原生角色链"));
+  fireEvent.click(screen.getByRole("option", { name: /Grok Imagine Image 2.0/ }));
+  expect(screen.getByText(/此模型最多支持 5 张/)).toBeTruthy();
+  view.rerender(page("en"));
+  expect(screen.getByText(/supports up to 5 reference images/)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Review request" }).disabled).toBe(true);
+  view.rerender(page("zh"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /ref-0/ }));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "检查生成请求" }).disabled).toBe(false);
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /ref-0/ }).disabled).toBe(true);
+  expect(client.command).not.toHaveBeenCalled();
+  expect(client.query).not.toHaveBeenCalled();
+});

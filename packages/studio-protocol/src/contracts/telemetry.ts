@@ -68,6 +68,16 @@ export interface GenerationSpeedTelemetry {
   readonly historyTruncated?: boolean;
 }
 
+/** Provider-side requests in one response, never token counts or tool arguments. */
+export interface ServerToolUsage { readonly webSearch?: number; readonly webFetch?: number }
+
+export interface ContextUsageFacts {
+  /** A server anchor can have a locally counted tail. No live anchor means an estimate. */
+  readonly contextTokensSource?: "server" | "estimate";
+  readonly serverContextTokens?: number;
+  readonly toolSchemasInContext?: boolean;
+}
+
 /** Sanitized Runtime telemetry for the active session; no message bodies or tool arguments. */
 export interface SessionTelemetrySnapshot {
   readonly offTranscript?: ReadonlyArray<{ kind: "title" | "jobCaption" | "judge" | "cacheWarming"; requests: number; tokens: number }>;
@@ -103,13 +113,18 @@ export interface SessionTelemetrySnapshot {
     readonly total: number;
     readonly cost: number;
     readonly completedAt: string;
+    /** Occupancy reported for that response only; it may no longer be the active anchor. */
+    readonly contextTokens?: number;
+    readonly contextTokensSource?: "server" | "estimate";
+    readonly server?: ServerToolUsage;
     /** Provider request wall time in milliseconds; absent when unmeasured. */
     readonly durationMs?: number;
     /** Output tokens per second over `durationMs`; absent when underivable. */
     readonly tps?: number;
   };
-  readonly context: {
+  readonly context: ContextUsageFacts & {
     readonly contextWindow: number;
+    readonly instructionFilesTokens?: number;
     readonly usedTokens: number;
     readonly percent: number;
     readonly anchored: boolean;

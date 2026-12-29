@@ -27,6 +27,21 @@ function blocks(items: readonly ConversationItem[], itemId: string) {
   return item.content;
 }
 
+test("archived thinking keeps provider titles separate from ordinary summaries and redacted data", async t => {
+  const { reader } = await fixture(t, [
+    message("reply", null, { role: "assistant", content: [
+      { type: "thinking", thinking: "Comparing files\nChecking types", titles: true, thinkingSignature: "private-signature" },
+      { type: "redactedThinking", data: "private-payload" },
+      { type: "thinking", thinking: "Ordinary summary", summary: true },
+    ] }),
+  ]);
+  const page = await reader.readPage({ sessionId });
+  assert.deepEqual(blocks(page.items, "reply"), [
+    { type: "thinking", text: "Comparing files\nChecking types", titles: true },
+    { type: "thinking", text: "Ordinary summary" },
+  ]);
+});
+
 function job(label: string, call: string, jobId: string, parentId: string | null, executionId?: string) {
   const owner = executionId ? { executionId } : { messageId: label };
   const identity = { toolCallId: call, toolName: "bash", ...(executionId && { executionId }) };

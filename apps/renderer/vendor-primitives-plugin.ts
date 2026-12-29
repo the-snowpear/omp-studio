@@ -15,7 +15,6 @@ export function vendorPrimitivesPlugin(): Plugin {
     config: () => ({
       resolve: {
         alias: [
-          { find: "@omp-vendor/wrapped-music", replacement: fileURLToPath(new URL("../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/wrapped/music", import.meta.url)) },
           { find: /^@(?:omp-vendor|oh-my-pi\/pi-utils)\/math-delimiters$/, replacement: fileURLToPath(new URL("../../omp-patch/vendor/oh-my-pi/packages/utils/src/math-delimiters.ts", import.meta.url)) },
           { find: "@omp-vendor/markdown-directives", replacement: fileURLToPath(new URL("./vendor-directives.ts", import.meta.url)) },
           { find: "@oh-my-pi/pi-utils/marked", replacement: fileURLToPath(new URL("../../omp-patch/vendor/oh-my-pi/packages/utils/src/marked.ts", import.meta.url)) },

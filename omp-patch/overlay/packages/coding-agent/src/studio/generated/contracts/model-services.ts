@@ -84,6 +84,8 @@ export interface ModelAuthProvider {
 	}>;
 	loginBehavior?: "add-account" | "replace";
 	credentialProvider?: string;
+	/** Native resolution winner, without credential values or environment names. */
+	credentialSource?: "runtime" | "config" | "oauth" | "api_key" | "env";
 	loginVariant?: ModelAuthLoginVariant["id"];
 	priority?: number;
 	authStatus?: "active" | "plan-not-enabled" | "ineligible" | "login-disabled" | "quota-exhausted" | "unauthenticated";
@@ -199,6 +201,7 @@ export interface ModelRosterEntry extends RuntimeModelChoice {
 	tools?: boolean;
 	input?: readonly ("text" | "image" | "audio")[];
 	supportsComputerUse?: boolean;
+	supportsDoses?: boolean;
 	hostedImage?: boolean;
 	maxContextWindow?: number;
 	imageCountBudget?: number;
@@ -226,6 +229,8 @@ export type RuntimeModelPricingStatus = "known" | "fixed" | "free" | "included" 
 /** A cursor is opaque and is bound to one frozen Runtime/session/registry generation. */
 export interface ModelAvailableReadInput {
 	sessionId: string;
+	/** Opening a model view asks the native registry to revalidate in the background. */
+	revalidate?: boolean;
 	cursor?: string;
 	providers?: string[];
 	limit?: number;
@@ -288,7 +293,58 @@ export interface ModelAntigravityReadiness {
 	error?: string;
 }
 
+/** AgentSession retains one dose recipe, bound to the model id even while a different model is selected. */
+export interface ModelDoseState {
+	sessionId: string;
+	selector: string | null;
+	supportsDoses: boolean;
+	presets: Readonly<Record<string, string>>;
+	saved?: {
+		modelId: string;
+		recipe: string;
+		active: boolean;
+	};
+}
+
+/** Markdown with models/exclude/at frontmatter, not a systemPromptTemplates binding. */
+export interface ModelInstructionKey {
+	scope: "user" | "project";
+	name: string;
+}
+
+export interface ModelInstructionEntry extends ModelInstructionKey {
+	state: "matched" | "unmatched" | "shadowed" | "inactive" | "invalid";
+	at?: string;
+	diagnostic?: string;
+}
+
+export interface ModelInstructionList {
+	selector: string | null;
+	directories: Record<ModelInstructionKey["scope"], string>;
+	files: ModelInstructionEntry[];
+}
+
+export interface ModelInstructionFile extends ModelInstructionKey {
+	version: string;
+	content: string;
+}
+
+export interface ModelInstructionSaved extends ModelInstructionKey {
+	version: string;
+	saved: true;
+}
+
 export interface ModelServicesQueryInputMap {
+	"models.doses.get": {
+		sessionId: string;
+	};
+	"models.instructions.list": {
+		sessionId: string;
+		selector?: string;
+	};
+	"models.instructions.read": {
+		sessionId: string;
+	} & ModelInstructionKey;
 	"models.antigravity.readiness": {
 		sessionId: string;
 	};
@@ -316,6 +372,9 @@ export interface ModelServicesQueryInputMap {
 }
 
 export interface ModelServicesQueryResultMap {
+	"models.doses.get": ModelDoseState;
+	"models.instructions.list": ModelInstructionList;
+	"models.instructions.read": ModelInstructionFile;
 	"models.antigravity.readiness": ModelAntigravityReadiness;
 	"models.available.read": ModelAvailablePage;
 	"models.available.release": {
@@ -329,6 +388,18 @@ export interface ModelServicesQueryResultMap {
 }
 
 export interface ModelServicesCommandInputMap {
+	/** A null recipe clears the session override, including a suspended recipe. */
+	"models.doses.set": {
+		sessionId: string;
+		selector: string | null;
+		recipe: string | null;
+	};
+	/** A null version creates a new file without replacing an existing one. */
+	"models.instructions.write": {
+		sessionId: string;
+		version: string | null;
+		content: string;
+	} & ModelInstructionKey;
 	"models.available.refresh": {
 		sessionId: string;
 		provisioning?: true;
@@ -384,6 +455,8 @@ export interface ModelServicesCommandInputMap {
 }
 
 export interface ModelServicesCommandResultMap {
+	"models.doses.set": ModelDoseState;
+	"models.instructions.write": ModelInstructionSaved;
 	"models.available.refresh": ModelAvailableRefreshResult;
 	"models.systemTemplates.binding.set": ModelSystemTemplatesList;
 	"models.systemTemplates.file.write": ModelSystemTemplateWriteResult;
@@ -414,6 +487,9 @@ export const MODEL_SERVICES_QUERY_KINDS = [
 	"models.available.read",
 	"models.available.release",
 	"models.antigravity.readiness",
+	"models.doses.get",
+	"models.instructions.list",
+	"models.instructions.read",
 	"models.systemTemplates.list",
 	"models.systemTemplates.inspect",
 	"models.systemTemplates.file.read",
@@ -423,6 +499,8 @@ export const MODEL_SERVICES_QUERY_KINDS = [
 
 export const MODEL_SERVICES_COMMAND_KINDS = [
 	"models.available.refresh",
+	"models.doses.set",
+	"models.instructions.write",
 	"models.systemTemplates.binding.set",
 	"models.systemTemplates.file.write",
 	"models.auth.login",

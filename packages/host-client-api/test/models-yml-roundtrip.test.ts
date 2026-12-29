@@ -11,6 +11,7 @@ test("request options round-trip for custom and catalog models, clear to inherit
   const file = join(directory, "models.yml");
   const service = createOmpModelsService({ agentDir: directory });
   const options = {
+    sideTurnCache: "turn-end" as const, encryptedReasoningTrace: false,
     supportsNoneToolChoice: false, supportsPromptCacheBreakpoints: true, neutralizeDeepseekSpecialTokens: false,
     thinkingFormat: "qwen-chat-template", promptCacheSessionHeader: "x-cache-session", sessionHeader: "x-session",
     voice: "alloy", speechFormats: ["mp3", "pcm"],
@@ -21,6 +22,8 @@ test("request options round-trip for custom and catalog models, clear to inherit
     await service.upsertProvider({ ...base, models: [{ id: "custom", ...options }], modelOverrides: { catalog: options } });
     const saved = parseYaml(await readFile(file, "utf8")).providers.gateway;
     for (const row of [saved.models[0], saved.modelOverrides.catalog]) {
+      assert.equal(row.sideTurnCache, "turn-end");
+      assert.equal(row.compat.encryptedReasoningTrace, false);
       assert.equal(row.compat.supportsNoneToolChoice, false);
       assert.equal(row.compat.neutralizeDeepseekSpecialTokens, false);
       assert.equal(row.compat.thinkingFormat, options.thinkingFormat);
@@ -38,10 +41,44 @@ test("request options round-trip for custom and catalog models, clear to inherit
     for (const row of [cleared.models[0], cleared.modelOverrides.catalog]) {
       assert.equal(row.futureField, "keep");
       assert.deepEqual(row.compat, { futureCompat: "keep" });
+      assert.equal(row.sideTurnCache, undefined);
       assert.equal(row.voice, undefined);
       assert.equal(row.speechFormats, undefined);
     }
     assert.equal(cleared.extra, "keep");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("family overrides preserve file order, explicit false and unknown native options across a provider edit", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "studio-model-overrides-"));
+  const file = join(directory, "models.yml");
+  const service = createOmpModelsService({ agentDir: directory });
+  try {
+    await writeFile(file, `providers:
+  gateway:
+    api: openai-completions
+    modelOverrides:
+      "*":
+        sideTurnCache: never
+      "codex/*":
+        compat:
+          futureSetting: true
+      "codex/gpt-6*":
+        compat:
+          encryptedReasoningTrace: false
+      codex/gpt-6:
+        sideTurnCache: always
+`);
+    const gateway = (await service.get()).providers.find(row => row.id === "gateway")!;
+    assert.equal(gateway.modelOverrides?.["codex/gpt-6*"]?.encryptedReasoningTrace, false);
+    await service.upsertProvider({ id: "gateway", name: "Edited", api: "openai-completions", auth: { type: "none" },
+      modelOverrides: { ...gateway.modelOverrides, "*": { sideTurnCache: "turn-end" } } });
+    const saved = parseYaml(await readFile(file, "utf8")).providers.gateway.modelOverrides;
+    assert.deepEqual(Object.keys(saved), ["*", "codex/*", "codex/gpt-6*", "codex/gpt-6"]);
+    assert.equal(saved["*"].sideTurnCache, "turn-end");
+    assert.deepEqual(saved["codex/*"], { compat: { futureSetting: true } });
+    assert.deepEqual(saved["codex/gpt-6*"], { compat: { encryptedReasoningTrace: false } });
+    assert.equal(saved["codex/gpt-6"].sideTurnCache, "always");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

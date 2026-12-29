@@ -12,6 +12,7 @@ export function modelConnection(state: ClientState | undefined) {
   const sessionId = state?.entities.snapshot?.sessionId;
   return {
     sessionId,
+    modelCatalogRevision: state?.entities.snapshot?.modelCatalogRevision,
     workspaceId: (sessionId && state?.entities.residents?.residents.find(row => row.sessionId === sessionId)?.workspaceId) || state?.connection.selected?.workspaceId,
     runtimeStatus: state?.connection.runtime?.status,
     capabilities: state?.connection.capabilityManifest ?? undefined,
@@ -27,6 +28,7 @@ export function useModelConnection(active: StateSource, target: { id: string | n
     const update = (state: ClientState | undefined) => {
       const next = modelConnection(state);
       if (previous.sessionId === next.sessionId && previous.workspaceId === next.workspaceId &&
+          previous.modelCatalogRevision === next.modelCatalogRevision &&
           previous.runtimeStatus === next.runtimeStatus && previous.capabilities === next.capabilities) return;
       previous = { client, ...next };
       setSelection(previous);

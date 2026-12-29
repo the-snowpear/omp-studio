@@ -1,3 +1,4 @@
+import { runtimeText } from "../locale";
 import { StudioDomainError } from "../domain-error";
 /**
  * StudioJobService - presentation-neutral AsyncJob observation and control
@@ -6,8 +7,8 @@ import { StudioDomainError } from "../domain-error";
  * Native semantics arrive exclusively through narrow injected ports:
  *   - snapshot/list/cancel .. AsyncJobManager (getJob/list/cancel)
  *   - hierarchy ............. AgentRegistry (parentId chain for owner scope)
- *   - agent fallback ........ hub kill semantics when a cancelled job owns a
- *                             live agent
+ * A queue cancellation targets just the named job. Agent lifecycle belongs
+ * to the Hub, even if this job happens to run on a persistent worker.
  *
  * The service never exposes native error text or job internals (abort
  * controllers, promises). Generations are derived from native job data
@@ -138,14 +139,6 @@ export interface StudioJobRegistryPort {
 	get(id: string): { id: string; parentId?: string } | undefined;
 }
 
-/**
- * Hub fallback port: abort a live agent owned by a cancelled job. Production
- * wiring uses the same abort + tombstone release semantics as the Agent Hub.
- */
-export interface StudioJobAgentAbortPort {
-	abortAgent(agentId: string): Promise<void>;
-}
-
 export type StudioJobCancelAction = {
 	kind: "cancelJob";
 	jobId: string;
@@ -186,8 +179,6 @@ export class StudioJobError extends StudioDomainError {
 
 export interface StudioJobServiceOptions {
 	confirmationGate?: StudioJobConfirmationGate;
-	/** Hub fallback for jobs that own a live agent; absent disables the fallback. */
-	abortAgent?: StudioJobAgentAbortPort;
 	maxListLimit?: number;
 	summaryLimit?: number;
 }
@@ -200,17 +191,15 @@ function clampInt(value: number, min: number, max: number): number {
 export class StudioJobService {
 	readonly #jobs: StudioJobsPort;
 	readonly #registry: StudioJobRegistryPort;
-	readonly #abortAgent?: StudioJobAgentAbortPort;
 	readonly #confirmationGate?: StudioJobConfirmationGate;
 	readonly #maxListLimit: number;
 	readonly #summaryLimit: number;
-	readonly #generations = new Map<string, { generation: number; startTime: number }>();
+	readonly #generations = new Map<string, { generation: number; startTime: number; nativeGeneration: number }>();
 	readonly #widgets = new Map<string, JobWidgetView>();
 
 	constructor(jobs: StudioJobsPort, registry: StudioJobRegistryPort, options: StudioJobServiceOptions = {}) {
 		this.#jobs = jobs;
 		this.#registry = registry;
-		this.#abortAgent = options.abortAgent;
 		this.#confirmationGate = options.confirmationGate;
 		this.#maxListLimit = clampInt(options.maxListLimit ?? DEFAULT_LIST_LIMIT, 1, MAX_LIST_LIMIT);
 		this.#summaryLimit = clampInt(options.summaryLimit ?? DEFAULT_SUMMARY_LIMIT, 1, 64 * 1024);
@@ -285,7 +274,8 @@ export class StudioJobService {
 		// immediately before the synchronous cancellation, not just before waiting.
 		const confirmed = this.#jobs.getJob(args.jobId);
 		if (!confirmed) throw new StudioJobError("JOB_NOT_FOUND", `Job "${args.jobId}" was not found`);
-		if (confirmed !== job || this.#observe(confirmed) !== generation || confirmed.ownerId !== ownerId) {
+		// Remote managers return a new proxy each time, so compare the native run identity.
+		if (this.#observe(confirmed) !== generation || confirmed.ownerId !== ownerId) {
 			throw new StudioJobError(
 				"JOB_GENERATION_CONFLICT",
 				`Job "${args.jobId}" changed while cancellation was being confirmed`,
@@ -299,6 +289,7 @@ export class StudioJobService {
 		) {
 			throw new StudioJobError("NOT_OWNER", `Agent "${args.callerAgentId ?? ""}" cannot cancel job "${args.jobId}"`);
 		}
+		if (confirmed.status !== "running") return { outcome: "already_terminal", snapshot: this.#snapshot(confirmed) };
 		const cancelled = this.#jobs.cancel(args.jobId, ownerId === undefined ? undefined : { ownerId });
 		if (!cancelled) {
 			const current = this.#jobs.getJob(args.jobId);
@@ -312,17 +303,9 @@ export class StudioJobService {
 				this.#snapshot(current),
 			);
 		}
-		let agentCleanupOk = true;
-		if (job.agentId !== undefined && this.#abortAgent) {
-			try {
-				await this.#abortAgent.abortAgent(job.agentId);
-			} catch {
-				agentCleanupOk = false;
-			}
-		}
 		const current = this.#jobs.getJob(args.jobId);
 		const snapshot = current ? this.#snapshot(current) : this.#snapshot({ ...job, status: "cancelled" } as AsyncJob);
-		return { outcome: agentCleanupOk ? "cancelled" : "cancellation_requested", snapshot };
+		return { outcome: current?.status === "running" ? "cancellation_requested" : "cancelled", snapshot };
 	}
 
 	#snapshot(job: AsyncJob): StudioJobSnapshot {
@@ -430,17 +413,17 @@ export class StudioJobService {
 
 	/**
 	 * Generation is native-port-driven: re-registration of the same job id
-	 * (observed via a changed native startTime) is a new generation.
+	 * (new native generation or start time) is a new generation.
 	 */
 	#observe(job: AsyncJob): number {
 		const recorded = this.#generations.get(job.id);
 		if (recorded === undefined) {
-			this.#remember(job.id, { generation: 1, startTime: job.startTime });
+			this.#remember(job.id, { generation: 1, startTime: job.startTime, nativeGeneration: job.generation });
 			return 1;
 		}
-		if (recorded.startTime !== job.startTime) {
+		if (recorded.startTime !== job.startTime || recorded.nativeGeneration !== job.generation) {
 			const generation = recorded.generation + 1;
-			this.#remember(job.id, { generation, startTime: job.startTime });
+			this.#remember(job.id, { generation, startTime: job.startTime, nativeGeneration: job.generation });
 			return generation;
 		}
 		// Re-record unchanged sightings too: eviction drops the least recently
@@ -456,7 +439,7 @@ export class StudioJobService {
 	 * generation 1 exactly like a first sighting, and a stale renderer fence
 	 * fails closed with `JOB_GENERATION_CONFLICT`.
 	 */
-	#remember(jobId: string, record: { generation: number; startTime: number }): void {
+	#remember(jobId: string, record: { generation: number; startTime: number; nativeGeneration: number }): void {
 		this.#generations.delete(jobId);
 		this.#generations.set(jobId, record);
 		while (this.#generations.size > MAX_TRACKED_GENERATIONS) {
@@ -530,7 +513,10 @@ export class StudioJobService {
 		}
 		const granted = await this.#confirmationGate(action);
 		if (!granted) {
-			throw new StudioJobError("CONFIRMATION_DENIED", "Destructive cancelJob was not confirmed");
+			throw new StudioJobError(
+				"CONFIRMATION_DENIED",
+				runtimeText("已放弃取消该作业。", "Job cancellation was not confirmed."),
+			);
 		}
 	}
 

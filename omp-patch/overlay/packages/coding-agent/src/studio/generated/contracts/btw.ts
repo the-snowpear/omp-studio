@@ -23,6 +23,11 @@ export interface BtwError {
 export interface BtwSnapshot {
 	readonly working?: true;
 	readonly queued?: number;
+	/** Unanswered questions at the end of a run, distinct from an answer's suggested action. */
+	readonly handBack?: {
+		readonly count: number;
+		readonly state: "sending" | "sent" | "held";
+	};
 	readonly injection?: BtwInjection;
 	readonly sessionId?: string;
 	readonly topicId?: string;

@@ -61,6 +61,26 @@ async function fixture(options: {
   return { send, client, book, outbox, persistence, calls, push: (entry: OutboxEntry) => emit({ kind: "conversation.outbox.changed", entry }) };
 }
 
+it("sends a direct steer even while a next-turn upload is in flight, retaining the rich draft until confirmation", async () => {
+  const admit = Promise.withResolvers<OutboxEntry>();
+  const { outbox, send, calls, book, push } = await fixture({ admit: admit.promise });
+  const sessionId = "live" as NonNullable<OutboxEntry["sessionId"]>;
+  const next = { id: "next", workspaceId, sessionId, preferences: {}, prompt: input.prompt };
+  const rich = snapshotFromRichText(["look at ", { type: "mention", category: "file", url: "file://readme", label: "readme" }]);
+  const direct = { ...next, id: "direct", steer: true as const, prompt: promptInputFromSnapshot(rich) };
+  send(next);
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  send(direct, rich);
+  await vi.waitFor(() => expect(calls[1]?.input).toEqual(direct));
+  push({ id: direct.id, workspaceId, sessionId, steering: "admitted", phase: "unknown", revision: 1 });
+  expect(book.getRecord(direct.id)?.submission?.steer).toBe(true);
+  expect(book.get(direct.id)?.richText).toEqual(rich.richText);
+  push({ id: direct.id, workspaceId, sessionId, phase: "submitted", revision: 2, itemId: "row" });
+  expect(book.get(direct.id)).toBeUndefined();
+  expect(outbox.read().map(item => item.entry.id)).toEqual([next.id]);
+  admit.resolve({ id: next.id, workspaceId, sessionId, phase: "queued", revision: 1 });
+});
+
 it("withdraws an unsent local message without contacting the Host and protects it until handback", async () => {
   const { send, book, calls, outbox } = await fixture();
   send();

@@ -39,6 +39,11 @@ export class SharedProjectReads {
     this.#pending.set(key, task);
     return task;
   }
+  delete(key: string): void {
+    this.#bytes -= this.#values.get(key)?.bytes ?? 0;
+    this.#values.delete(key);
+    this.#pending.delete(key);
+  }
   invalidate(...names: string[]): void {
     if (!names.length) {
       this.#epoch++;

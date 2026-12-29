@@ -167,6 +167,7 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
       return ipcRenderer.invoke(CHROME_MEDIA_ACCESS_CHANNELS.openMicrophoneSettings) as Promise<boolean>;
     },
     revealSkillshareToken(input: { secretId: string; sessionId: string }): Promise<SkillshareTokenReveal> { return ipcRenderer.invoke(SKILLSHARE_TOKEN_CHANNEL, input) as Promise<SkillshareTokenReveal>; },
+    controlLiveAudio(input: import("./live-audio-shared.js").LiveAudioControl): Promise<LiveAudioResult> { return ipcRenderer.invoke(LIVE_AUDIO_CHANNELS.control, input) as Promise<LiveAudioResult>; },
     attachLiveAudio(input: LiveAudioAttach): Promise<LiveAudioResult> { return ipcRenderer.invoke(LIVE_AUDIO_CHANNELS.attach, input) as Promise<LiveAudioResult>; },
     attachDictationAudio(input: DictationAudioAttach): Promise<DictationAudioResult> { return ipcRenderer.invoke(DICTATION_AUDIO_CHANNELS.attach, input) as Promise<DictationAudioResult>; },
     controlDictationAudio(input: Parameters<DictationAudioApi["controlDictationAudio"]>[0]): Promise<DictationAudioResult> { return ipcRenderer.invoke(DICTATION_AUDIO_CHANNELS.input, input) as Promise<DictationAudioResult>; },

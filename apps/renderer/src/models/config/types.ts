@@ -60,6 +60,7 @@ export type SharedModelForm = ModelCompatForm & {
   sessionHeader: string;
   extraBodyText: string;
   hadExtraBody: boolean;
+  sideTurnCache: NonNullable<DraftOverride["sideTurnCache"]> | "";
   voice: string;
   speechFormats: string[];
   name: string;

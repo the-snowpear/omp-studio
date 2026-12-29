@@ -105,7 +105,7 @@ export function previewSubagentConversationStream(agentId: string, sessionId: Se
   const messageId = `preview-hover-${agentId}`;
   const turnId = "preview-hover-turn";
   const toolCallId = "preview-hover-check";
-  const thinking = zh ? "依赖版本已经对齐，接着检查 TypeScript 导出和工作台调用是否仍然兼容。" : "Dependency versions are aligned; checking whether TypeScript exports and workbench calls remain compatible.";
+  const thinking = zh ? "核对依赖版本\n检查 TypeScript 导出和工作台兼容性" : "Comparing dependency versions\nChecking TypeScript exports and workbench compatibility";
   const textStart = zh
     ? "**兼容性检查**\n\n- `pi-core`：导出保持兼容\n- `pi-agent`：会话接口保持兼容\n\n```ts\nconst compatible = packages.every(pkg =>\n"
     : "**Compatibility check**\n\n- `pi-core`: exports remain compatible\n- `pi-agent`: session APIs remain compatible\n\n```ts\nconst compatible = packages.every(pkg =>\n";
@@ -114,7 +114,7 @@ export function previewSubagentConversationStream(agentId: string, sessionId: Se
   const output = "Checking pi-core exports…\nChecking pi-agent session API…\nTypeScript check passed.\n";
   const events: ConversationRuntimeEvent[] = [
     { kind: "conversation.message.started", sessionId, turnId, messageId, role: "assistant", createdAt: T2 },
-    { kind: "conversation.message.delta", sessionId, turnId, messageId, blockId: "thinking", blockType: "thinking", delta: thinking },
+    { kind: "conversation.message.delta", sessionId, turnId, messageId, blockId: "thinking", blockType: "thinking", titles: true, delta: thinking },
     { kind: "conversation.message.delta", sessionId, turnId, messageId, blockId: "text", blockType: "text", delta: textStart },
     { kind: "conversation.message.delta", sessionId, turnId, messageId, blockId: "text", blockType: "text", delta: textEnd },
     { kind: "conversation.tool.started", sessionId, turnId, messageId, toolCallId, toolName: "bash", arguments: { command: "npm run typecheck" }, startedAt: T2 },
@@ -125,7 +125,7 @@ export function previewSubagentConversationStream(agentId: string, sessionId: Se
     { kind: "conversation.message.delta", sessionId, turnId, messageId, blockId: "summary", blockType: "text", delta: summary },
     { kind: "conversation.message.completed", sessionId, turnId, messageId, item: {
       kind: "message", itemId: messageId, parentId: previewSubagentConversationItems(agentId, zh).at(-1)?.itemId ?? null, createdAt: T2, role: "assistant", content: [
-        { type: "thinking", text: thinking }, { type: "text", text: textStart + textEnd },
+        { type: "thinking", text: thinking, titles: true }, { type: "text", text: textStart + textEnd },
         { type: "toolCall", toolCallId, toolName: "bash", arguments: { command: "npm run typecheck" } },
         { type: "toolResult", toolCallId, toolName: "bash", isError: false, output, data: { output, exitCode: 0 } }, { type: "text", text: summary },
       ],

@@ -463,6 +463,10 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 		return this.#requirePort().editor(input);
 	}
 
+	approveTextTools(input: Pick<StudioApprovalInput, "commandId" | "title" | "details">): Promise<boolean> {
+		return this.#requirePort().approveTextTools(input);
+	}
+
 	approve(input: StudioApprovalInput): Promise<ExtensionApprovalAnswer> {
 		return this.#requirePort().approve(input);
 	}
@@ -604,6 +608,13 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 	async approve(input: StudioApprovalInput): Promise<ExtensionApprovalAnswer> {
 		const value = await this.#request({ kind: "approval", ...input });
 		return approvalAnswerFromValue(value, input);
+	}
+
+	async approveTextTools(input: Pick<StudioApprovalInput, "commandId" | "title" | "details">): Promise<boolean> {
+		// A legacy "allow once" button or generic shortcut cannot grant a persistent model permission.
+		return (
+			(await this.#request({ kind: "approval", approvalType: "text-tool-calls", ...input })) === "allow-for-model"
+		);
 	}
 
 	async approveConfiguration(

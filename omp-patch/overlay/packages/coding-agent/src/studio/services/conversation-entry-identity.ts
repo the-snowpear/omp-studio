@@ -2,9 +2,16 @@ import type { AgentSessionEvent } from "../../session/agent-session-events";
 import type { SessionManager } from "../../session/session-manager";
 import { isHarnessInjectedUserMessage, publicConversationRole } from "../generated/contracts/transcript-projection";
 
-import { registerSessionEntryIdentityFactory, type StudioAgentSessionEvent } from "../../thread/session-publisher";
+import { getCompactionPresentation } from "../../session/compaction/presentation";
+import {
+	registerSessionEntryIdentityFactory,
+	type StudioAgentSessionEvent as SessionEvent,
+} from "../../thread/session-publisher";
 
-export type { StudioAgentSessionEvent } from "../../thread/session-publisher";
+// Native presentation lives on a non-enumerable symbol. Carry just those facts across the session worker.
+export type StudioAgentSessionEvent = SessionEvent & {
+	studioCompaction?: ReturnType<typeof getCompactionPresentation>;
+};
 
 /** Reserves display identities before the home thread can persist the corresponding entry. */
 export class StudioConversationEntryIdentity {
@@ -22,12 +29,15 @@ export class StudioConversationEntryIdentity {
 			const id = this.#compactionId;
 			this.#compactionId = undefined;
 			if (id && (event.aborted || event.skipped || !event.result)) this.manager.releaseCompactionId(id);
-			return id ? { ...event, studioEntryId: id } : event;
+			const studioCompaction =
+				getCompactionPresentation(event) ?? (event.result && getCompactionPresentation(event.result));
+			return { ...event, ...(id && { studioEntryId: id }), ...(studioCompaction && { studioCompaction }) };
 		}
 		if (event.type === "auto_compaction_start" || event.type === "manual_compaction_start") {
 			if (this.#compactionId) this.manager.releaseCompactionId(this.#compactionId);
 			this.#compactionId = this.manager.reserveCompactionId();
-			return { ...event, studioEntryId: this.#compactionId };
+			const studioCompaction = getCompactionPresentation(event);
+			return { ...event, studioEntryId: this.#compactionId, ...(studioCompaction && { studioCompaction }) };
 		}
 		if (
 			(event.type !== "message_start" && event.type !== "message_end") ||

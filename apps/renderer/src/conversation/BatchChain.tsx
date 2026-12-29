@@ -13,7 +13,7 @@ import { ToolViewport, toolDuration, toolDurationMs } from "./tools/ToolCardFram
 import { normalizeToolEnvelope } from "./tools/envelope";
 import { durationText } from "./tools/values";
 import { ContentView } from "../content";
-import { batchSummary, chainItemDetail, stripMarkdownForSummary } from "./tools/batchMeta";
+import { batchSummary, chainItemDetail, thinkingPreview } from "./tools/batchMeta";
 import { collectAgents, resolveSubagentHubTarget, subagentCardKey, saPill, type SubagentHubTarget, type SubagentView } from "./subagentMeta";
 import { isAskPending } from "./askMeta";
 import { toolHeaderFileTarget } from "./filePathMeta";
@@ -220,8 +220,8 @@ function useLazyExpand(open: boolean, instant = false): { readonly mounted: bool
   return state;
 }
 
-function ThinkText({ text, duration, streaming, follow, mounted, truncated }: {
-  text: string; duration?: string | undefined; streaming: boolean; follow: boolean; mounted: boolean; truncated: boolean;
+function ThinkText({ text, titles, duration, streaming, follow, mounted, truncated }: {
+  text: string; titles: boolean; duration?: string | undefined; streaming: boolean; follow: boolean; mounted: boolean; truncated: boolean;
 }) {
   const { t } = useI18n();
   const [raised, setRaised] = useState(false);
@@ -236,13 +236,13 @@ function ThinkText({ text, duration, streaming, follow, mounted, truncated }: {
       {mounted && (
         <div className="think-float think-float-actions" role="toolbar" aria-label={t("toolCard.think")}>
           <CardActions raised={raised} setRaised={setRaised} value={text}
-            open={() => openInline({ title: "Think", text, language: "markdown" })} />
+            open={() => openInline({ title: titles ? t("toolCard.think") : "Think", text, language: titles ? "text" : "markdown" })} />
         </div>
       )}
       <ToolViewport className={raised ? "think-scroll is-raised" : "think-scroll"} follow={follow && mounted}>
         {mounted && <>
           {truncated && <TruncationMark />}
-          <ContentView preset="tool-output" text={text} streaming={streaming} historical={!streaming} />
+          {titles ? <div className="think-titles">{text}</div> : <ContentView preset="tool-output" text={text} streaming={streaming} historical={!streaming} />}
         </>}
       </ToolViewport>
     </div>
@@ -254,8 +254,9 @@ function ThinkText({ text, duration, streaming, follow, mounted, truncated }: {
  * 一张思考卡。`memo` 是必需的而不是优化：流式期间链尾那条 assistant 行每帧换对
  * 象，整条链会跟着重渲染，而卡片自己的 `think` 在绝大多数帧里没变。
  */
-const ThinkCard = memo(function ThinkCard({ preview, full, duration, tool, truncated, omittedFields, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
+const ThinkCard = memo(function ThinkCard({ preview, full, titles = false, duration, tool, truncated, omittedFields, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
   preview?: string;
+  titles?: boolean;
   duration?: string | undefined;
   tool?: ToolView;
   full: string;
@@ -275,17 +276,18 @@ const ThinkCard = memo(function ThinkCard({ preview, full, duration, tool, trunc
   const zh = resolvedLanguage === "zh";
   const { mounted, expanded } = useLazyExpand(open, instant);
   // 只在正文变化时清理 Markdown 摘要，避免链内其他卡流式更新时重扫全文。
-  const summary = useMemo(() => preview ?? stripMarkdownForSummary(full), [full, preview]);
+  const summary = useMemo(() => preview ?? thinkingPreview(full, titles), [full, preview, titles]);
+  const label = titles ? t("toolCard.think") : "Think";
   const aria = zh
-    ? `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}，${open ? "收起" : "展开"}详情`
-    : `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}, ${open ? "collapse" : "expand"} details`;
-  const body = (text: string) => <ThinkText text={text} duration={duration} mounted={mounted}
+    ? `${label}${summary ? ` · ${summary.slice(0, 48)}` : ""}，${open ? "收起" : "展开"}详情`
+    : `${label}${summary ? ` · ${summary.slice(0, 48)}` : ""}, ${open ? "collapse" : "expand"} details`;
+  const body = (text: string) => <ThinkText text={text} titles={titles} duration={duration} mounted={mounted}
     truncated={!!truncated && !omittedFields?.length} streaming={streaming} follow={follow} />;
   return (
     <div className={`tl-item${expanded ? " open" : ""}`} data-kind="think" data-tool-call-id={tool?.toolCallId} data-tool-item-id={tool?.itemId} data-item-key={itemKey} data-band={band}>
       <button type="button" className="tl-row" aria-expanded={open} aria-label={aria} onClick={() => onToggle(slot)}>
         <span className="tl-icon"><Icon name="brain" extra="sm" /></span>
-        <span className="tl-name">Think</span>
+        <span className="tl-name">{label}</span>
         {summary ? (
           <>
             <span className="tl-sep">·</span>
@@ -677,6 +679,7 @@ export function BatchChain({
         band={bands[index] ?? 0}
         itemKey={item.think.key}
         full={item.think.text}
+        titles={item.think.titles === true}
         omittedFields={item.think.omittedFields}
         {...(item.think.truncated === true ? { truncated: true } : {})}
         open={itemOpen(slot)}

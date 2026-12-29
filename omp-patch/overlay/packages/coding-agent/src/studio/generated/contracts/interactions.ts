@@ -93,11 +93,13 @@ export type ApprovalGrantChoice = {
 /**
  * Submit value of an approval interaction: `true`/`"once"` approve this call,
  * `"session"` and grants only when offered. Cancel denies.
+ * The persistent text-tool-calls permission accepts only "allow-for-model", never a generic approval.
  */
 export type ApprovalAnswerValue =
 	| true
 	| "once"
 	| "session"
+	| "allow-for-model"
 	| {
 			grant: ApprovalGrantChoice["scope"];
 			always: boolean;

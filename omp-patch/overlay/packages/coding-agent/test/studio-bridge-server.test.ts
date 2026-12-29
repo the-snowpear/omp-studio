@@ -22,6 +22,7 @@ import { STUDIO_REPLY_LIMITS } from "../src/studio/generated/contracts/protocol"
 import { StudioBridgeServer } from "@oh-my-pi/pi-coding-agent/studio/bridge-server";
 import type { ComputerWorkspaceChange } from "../src/studio/computer-workspace-protocol";
 import type { SessionWorktreeOperation } from "../src/studio/session-worktrees-protocol";
+import { StudioSessionOptionsService } from "../src/studio/services/session-options-service";
 import { SessionControlError } from "../src/studio/services/session-control-service";
 import { StudioCommandManifestService } from "@oh-my-pi/pi-coding-agent/studio/services/command-manifest-service";
 import { StudioInteractionGateway } from "@oh-my-pi/pi-coding-agent/studio/services/interaction-port";
@@ -474,11 +475,15 @@ describe("WP-011 Studio Bridge runtime server", () => {
 	test("workbench views return one terminal result without publishing or recording a command", async () => {
 		const fixture = await bridgeFixture();
 		const runtime = fakeRuntime();
-		Object.assign(runtime.session, { settings: Settings.isolated({}) });
+		Object.assign(runtime.session, {
+			sessionId: runtime.sessionId,
+			settings: Settings.isolated({ modelRoleStorage: "session" }),
+		});
 		Object.assign(runtime.services, {
 			settings: { get: () => ({ values: {} }), snapshot: () => ({}), activation: () => ({}) },
 		});
-		Object.assign(runtime.services.workbench, { execute: async () => ({ presets: [] }) });
+		const sessionOptions = new StudioSessionOptionsService(runtime.session);
+		Object.assign(runtime.services.workbench, { execute: sessionOptions.execute.bind(sessionOptions) });
 		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile);
 		servers.push(server);
 		const started = server.start(runtime);
@@ -493,6 +498,10 @@ describe("WP-011 Studio Bridge runtime server", () => {
 		for (const [read, result] of [
 			[{ kind: "runtime.settings.get" }, { values: {} }],
 			[{ kind: "models.presets.list", sessionId: "session-test" }, { presets: [] }],
+			[
+				{ kind: "session.modelRoles.get", sessionId: "session-test" },
+				{ storage: "session", target: "session", overrides: {} },
+			],
 		] as const) {
 			const received = receiveFrame(socket);
 			socket.write(
@@ -799,6 +808,11 @@ describe("WP-011 Studio Bridge runtime server", () => {
 		expect(capabilityIds).toContain("operator.manifest.get");
 		expect(capabilityIds).toContain("session.history");
 		expect(capabilityIds).toContain("session.transcript.read");
+		expect(capabilityIds).toContain("session.modelRoles.get");
+		expect(capabilityIds).not.toContain("live.audio.start");
+		for (const id of ["live.audio.prepare", "btw.aside"]) {
+			expect(response.capabilityManifest.capabilities.find(entry => entry.id === id)?.version).toBe(2);
+		}
 		expect(new Set(capabilityIds).size).toBe(capabilityIds.length);
 		expect(response.capabilityManifest.capabilities.find(entry => entry.id === "live.start")).toMatchObject({
 			grade: "limited",
@@ -834,6 +848,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 				activeCommandIds: [],
 				agentsRevision: 0,
 				jobsRevision: 0,
+				modelCatalogRevision: 0,
 				agents: [],
 				jobs: [],
 				runtimeIdentity: {

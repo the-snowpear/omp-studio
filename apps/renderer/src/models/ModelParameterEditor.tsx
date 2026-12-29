@@ -31,15 +31,17 @@ export function ModelParameterEditor({ client, preview, input, value, onChange, 
   const [error, setError] = useState("");
   const identity = JSON.stringify([input.providerId, input.api, input.modelId]);
   const lookup = JSON.stringify([identity, input.name]);
+  // A family override must stay sparse: never copy one concrete model's recommendations to every match.
+  const wildcard = input.modelId.includes("*");
   useEffect(() => {
     let active = true;
     change.current(current => {
       const retained = current.identity && current.identity !== identity ? retainManualModelParameters(current) : current;
       const { recommendation: _old, ...rest } = retained;
-      return { ...rest, identity, pending: Boolean(input.modelId.trim()) };
+      return { ...rest, identity, pending: !wildcard && Boolean(input.modelId.trim()) };
     });
     setError("");
-    if (!input.modelId.trim()) return;
+    if (wildcard || !input.modelId.trim()) return;
     const timer = setTimeout(() => {
       const catalogVersion = snapshot.current.catalogVersion;
       const request = { ...input, ...(catalogVersion ? { catalogVersion } : {}) };
@@ -125,14 +127,14 @@ export function ModelParameterEditor({ client, preview, input, value, onChange, 
   return <section className="mc-parameters span2" aria-label={t("modelAdaptation.cardTitle")}>
     <div className="mc-parameters-header">
       <span className="mc-parameters-title"><Icon name="sliders" extra="sm" />{t("modelAdaptation.cardTitle")}{preview && marks ? <span className="chip gray xs">{t("modelAdaptation.demo")}</span> : null}</span>
-      <span className="mc-adapt-status" data-state={status} data-tip={statusTip} aria-live="polite"><Icon name={statusIcon} extra="sm" /><span>{statusText}</span></span>
+      {!wildcard && <><span className="mc-adapt-status" data-state={status} data-tip={statusTip} aria-live="polite"><Icon name={statusIcon} extra="sm" /><span>{statusText}</span></span>
       <button type="button" className="icon-btn small" aria-label={t("modelAdaptation.reapply")} data-tip={t("modelAdaptation.reapply")} onClick={() => {
         onChange(current => {
           const { catalogVersion: _pin, recommendation: _old, ...rest } = retainManualModelParameters(current);
           return rest;
         });
         setGeneration(n => n + 1);
-      }}><Icon name="refresh" extra="sm" /></button>
+      }}><Icon name="refresh" extra="sm" /></button></>}
     </div>
     {recommendation?.status === "ambiguous" ? <AppSelect className="select mc-adapt-pick" aria-label={t("modelAdaptation.chooseModel")} value="" onChange={event => {
       const selected = recommendation.candidates.find(row => row.key === event.target.value);

@@ -10,6 +10,7 @@ export type ApprovalGrantView = {
 };
 
 export type ApprovalView = {
+  readonly textToolModel?: string;
   readonly restriction?: boolean;
   readonly title: string;
   readonly toolLabel: string;
@@ -109,6 +110,24 @@ export function approvalFromInteraction(
   zh = isZh(),
 ): ApprovalView {
   const detail = interaction.detail;
+  if (interaction.approvalType === "text-tool-calls") {
+    const preview = stringDetail(detail, "preview");
+    const title = detail.trigger === "dialect"
+      ? (zh ? "此模型只能通过文本调用工具。保持关闭时，它无法使用工具。" : "This model can only call tools through text. Keeping this off leaves it without tools.")
+      : detail.trigger === "edit"
+        ? (zh ? "模型在正文中写了编辑指令。文件未更改。" : "The model wrote an edit in plain text. No files changed.")
+        : (zh ? `已拒绝 ${detail.count} 个文本工具调用，未执行任何操作。` : `Blocked ${detail.count} text tool call(s). Nothing ran.`);
+    return {
+      risk: "high", toolLabel: zh ? "文本工具调用" : "Text tool calls", title,
+      textToolModel: stringDetail(detail, "model") ?? "",
+      ...(preview && { extra: preview }),
+      reason: [
+        zh ? "文件、网页或图片中的内容可能诱导模型写出工具调用。允许后，此模型在所有会话中的文本调用都将按你的审批模式处理。" : "Files, web pages or images can trick the model into writing tool calls. If allowed, text calls from this model follow your approval mode across all sessions.",
+        detail.lacksIntent === true ? (zh ? "缺少必要意图的调用即使开启也会被拒绝。" : "Calls missing a required intent stay blocked even when enabled.") : "",
+        zh ? "可用 /text-tools off 撤销。" : "Revoke with /text-tools off.",
+      ].filter(Boolean).join(" "),
+    };
+  }
   if (interaction.approvalType === "configuration") {
     return {
       title: interaction.title || "Configuration change", toolLabel: "Configuration", risk: detail.save === true ? "medium" : "low",

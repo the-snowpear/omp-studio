@@ -278,6 +278,35 @@ describe("subagent hover preview", () => {
     expect(host.query).toHaveBeenCalledTimes(2);
   });
 
+  it("shows the latest provider title in the live and completed thinking row, preserving lines as plain text", async () => {
+    const host = clientFixture();
+    render(<Surface client={host.client} />);
+    fireEvent.pointerEnter(rendererCard());
+    await advance();
+    await frames();
+    const ids = { sessionId: "child-renderer" as SessionId, turnId: "turn", messageId: "live" };
+    const text = "Comparing files\nChecking **types**\n";
+    await act(async () => {
+      host.emit({ kind: "conversation.message.started", ...ids, role: "assistant", createdAt: "now" });
+      host.emit({ kind: "conversation.message.delta", ...ids, blockId: "thinking", blockType: "thinking", titles: true, delta: text });
+    });
+    await frames();
+    const preview = screen.getByRole("tooltip");
+    expect(preview.querySelector(".tl-detail")?.textContent).toBe("Checking **types**");
+    await act(async () => {
+      host.emit({ kind: "conversation.message.completed", ...ids, item: {
+        kind: "message", itemId: "live", role: "assistant", createdAt: "now", parentId: null,
+        content: [{ type: "thinking", titles: true, text }, { type: "text", text: "Done" }],
+      } });
+    });
+    await frames();
+    const row = preview.querySelector<HTMLButtonElement>('[data-kind="think"] .tl-row')!;
+    expect(row.querySelector(".tl-detail")?.textContent).toBe("Checking **types**");
+    if (row.getAttribute("aria-expanded") === "false") fireEvent.click(row);
+    await frames();
+    expect(preview.querySelector(".think-titles")?.textContent).toBe(text.trim());
+  });
+
   it("uses the main conversation's Thinking and tool display settings", async () => {
     updateAppSettings({ showThinkingSummary: false, toolActivity: "hidden" });
     const host = clientFixture();
@@ -289,6 +318,7 @@ describe("subagent hover preview", () => {
     await act(async () => {
       host.emit({ kind: "conversation.message.started", sessionId, turnId: "turn", messageId: "live", role: "assistant", createdAt: "now" });
       host.emit({ kind: "conversation.message.delta", sessionId, turnId: "turn", messageId: "live", blockId: "thinking", blockType: "thinking", delta: "Hidden reasoning" });
+      host.emit({ kind: "conversation.message.delta", sessionId, turnId: "turn", messageId: "live", blockId: "title", blockType: "thinking", titles: true, delta: "Hidden title" });
       host.emit({ kind: "conversation.message.delta", sessionId, turnId: "turn", messageId: "live", blockId: "text", blockType: "text", delta: "Visible **answer**" });
       host.emit({ kind: "conversation.tool.started", sessionId, turnId: "turn", messageId: "live", toolCallId: "tool", toolName: "bash", arguments: { command: "npm run typecheck" }, startedAt: "now" });
     });

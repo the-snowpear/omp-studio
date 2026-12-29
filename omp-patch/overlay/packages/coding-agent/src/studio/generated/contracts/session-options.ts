@@ -46,6 +46,39 @@ export interface SessionWarmingState {
 	};
 }
 
+export interface SessionModelRoleState {
+	/** Preference for role edits and preset switches, not the owner of the current roles. */
+	storage: "global" | "project" | "session";
+	storageSource: StudioSettingScope;
+	/** A bound preset (including edits made without a preset) keeps edits session-local. */
+	target: SessionModelRoleState["storage"];
+	preset?: string;
+	roles: Record<string, string>;
+	/** Only this transcript's edits. Null explicitly masks an inherited selector. */
+	overrides: Record<string, string | null>;
+}
+
+export type SessionModelRoleOperation =
+	| {
+			kind: "session.modelRoles.get";
+			sessionId: string;
+	  }
+	| {
+			kind: "session.modelRoleStorage.set";
+			sessionId: string;
+			storage: SessionModelRoleState["storage"];
+	  }
+	| {
+			kind: "session.modelRoles.set";
+			sessionId: string;
+			roles: Record<string, string | null>;
+	  }
+	| {
+			kind: "session.modelRoles.restore";
+			sessionId: string;
+			roleId: string;
+	  };
+
 export interface ModelPresetEdits {
 	readonly name: string;
 	readonly roles: readonly string[];
@@ -107,6 +140,7 @@ export type SessionBudgetOperation =
 	  };
 
 export type SessionOptionsOperation =
+	| SessionModelRoleOperation
 	| SessionBudgetOperation
 	| {
 			kind: "session.speed.get";
@@ -159,6 +193,10 @@ export interface SessionOptionsResultMap {
 	"session.speed.get": SessionSpeedState;
 	"session.speed.set": SessionSpeedState;
 	"session.warming.get": SessionWarmingState;
+	"session.modelRoles.get": SessionModelRoleState;
+	"session.modelRoleStorage.set": SessionModelRoleState;
+	"session.modelRoles.set": SessionModelRoleState;
+	"session.modelRoles.restore": SessionModelRoleState;
 	"session.warming.set": SessionWarmingState;
 	"models.presets.list": {
 		presets: ModelPresetRow[];
@@ -179,6 +217,10 @@ export const SESSION_OPTIONS_KINDS = [
 	"session.speed.set",
 	"session.warming.get",
 	"session.warming.set",
+	"session.modelRoles.get",
+	"session.modelRoleStorage.set",
+	"session.modelRoles.set",
+	"session.modelRoles.restore",
 	"models.presets.list",
 	"models.presets.save",
 	"models.presets.apply",

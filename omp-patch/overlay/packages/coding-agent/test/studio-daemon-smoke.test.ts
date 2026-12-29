@@ -87,7 +87,8 @@ test("temporary-directory EBUSY only warns after a successful daemon probe, in b
 		const root = process.env[DAEMON_DIR_ENV]!;
 		try {
 			await smokeTestDaemon();
-			const remove = spyOn(fs, "rm").mockRejectedValueOnce(
+			// A transient lock is retried silently. Only a persistent lock should produce a warning.
+			const remove = spyOn(fs, "rm").mockRejectedValue(
 				Object.assign(new Error("EBUSY: daemon.db"), { code: "EBUSY" }),
 			);
 			let diagnostic = "";

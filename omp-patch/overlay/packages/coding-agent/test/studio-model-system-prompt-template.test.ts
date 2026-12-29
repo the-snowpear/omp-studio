@@ -9,7 +9,8 @@ import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { cfgSystemPromptTemplates } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { StudioModelSystemTemplatesService } from "../src/studio/services/model-system-templates-service";
-import { getAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
+import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { CONFIG_DIR_NAME, getAgentDir, setAgentDir, TempDir } from "@oh-my-pi/pi-utils";
 
 function bundledOpenAi(id: string): Model {
 	const model = getBundledModel("openai", id);
@@ -90,6 +91,38 @@ describe("Studio per-model system prompt templates", () => {
 				expect(session.model?.id).toBe("gpt-4o-mini");
 				expect(session.systemPrompt).toEqual(prompt);
 				expect(session.agent.pruneToolDescriptions).toBe(pruning);
+			},
+		);
+	});
+
+	it("selects the inspected model's instructions independently of an active retry fallback", async () => {
+		await withTemplateSession(
+			async tempDir => {
+				for (const [id, note] of [
+					["gpt-4o-mini", "PRIMARY NOTE"],
+					["gpt-4.1", "PREVIEW NOTE"],
+				] as const) {
+					await Bun.write(
+						tempDir.join("project", CONFIG_DIR_NAME, "model-instructions", `${id}.md`),
+						`---\nmodels: "openai/${id}"\nat: general\n---\n${note}\n`,
+					);
+				}
+				return { "retry.baseDelayMs": 5, "retry.fallbackChains": { default: ["openai/gpt-4o"] } };
+			},
+			async session => {
+				session.settings.setModelRole("default", "openai/gpt-4o-mini");
+				const mock = createMockModel();
+				mock.push({ throw: "overloaded_error: provider returned error 503" });
+				mock.push({ content: ["Recovered"] });
+				session.agent.streamFn = mock.stream;
+				await session.prompt("Use a fallback");
+				await session.waitForIdle();
+				expect(session.model?.id).toBe("gpt-4o");
+				expect(session.retryFallbackPrimary()?.id).toBe("gpt-4o-mini");
+				const preview = await session.previewSystemPrompt(bundledOpenAi("gpt-4.1"));
+				expect(preview.systemPrompt.join("\n")).toContain("PREVIEW NOTE");
+				expect(preview.systemPrompt.join("\n")).not.toContain("PRIMARY NOTE");
+				expect(session.systemPrompt.join("\n")).toContain("PRIMARY NOTE");
 			},
 		);
 	});

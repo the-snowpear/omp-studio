@@ -1,5 +1,5 @@
 import { PromptCachePanel } from "./PromptCachePanel";
-import type { SessionId, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
+import type { ServerToolUsage, SessionId, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
 import type { StudioClient, ThreadId } from "@omp-studio/client-contract";
 import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { DockPanel, useDock } from "../dock/DockContext";
@@ -9,47 +9,24 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useConversationView } from "../conversationWorkspace/Context";
 import { previewChatInspector } from "../preview/chatModePreview";
-import { PREVIEW_CONTEXT_CARD } from "../preview/contextCardPreview";
+import { PREVIEW_CONTEXT_CARD, PREVIEW_SERVER_TOOLS } from "../preview/contextCardPreview";
 import { useViewedSessionTelemetry, type ViewedSessionTelemetryState } from "../telemetry/useViewedSessionTelemetry";
 import "./contextCard.css";
 import { useWideLayout } from "../layout/useWideLayout";
 import { SessionCompactionInput } from "./SessionCompactionInput";
 import { useSessionCompaction } from "./useSessionCompaction";
-import { CONTEXT_GROUP_TINT, type ContextUsageGroup } from "../contextViewer/contextViewMath";
+import { compactTokens as tokens, contextSourceLabel, contextUsageBreakdown, serverToolLabel, type ContextUsagePart } from "../contextViewer/contextViewMath";
 
 type ContextUsage = NonNullable<SessionTelemetrySnapshot["context"]>;
-const PARTS = [
-  { key: "messagesTokens", zh: "对话消息", en: "Messages", group: "messages" },
-  { key: "systemToolsTokens", zh: "工具定义", en: "Tool definitions", group: "tools" },
-  { key: "systemContextTokens", zh: "系统上下文", en: "System context", group: "instructions" },
-  { key: "systemPromptTokens", zh: "系统提示词", en: "System prompt", group: "system" },
-  { key: "skillsTokens", zh: "技能目录", en: "Skills", group: "system" },
-] as const;
-
-function contextUsageSegments(context: ContextUsage, zh: boolean) {
-  const counts: Record<ContextUsageGroup, number> = {
-    messages: context.messagesTokens,
-    tools: context.systemToolsTokens,
-    instructions: context.systemContextTokens,
-    system: context.systemPromptTokens + context.skillsTokens,
-  };
-  const labels = { messages: zh ? "对话消息" : "Messages", tools: zh ? "工具定义" : "Tool definitions", instructions: zh ? "系统上下文" : "System context", system: zh ? "提示词与技能" : "Prompt and skills" };
-  return (Object.keys(counts) as ContextUsageGroup[]).map(group => ({ id: group, group, label: labels[group], tokens: counts[group], color: CONTEXT_GROUP_TINT[group] }));
-}
 
 /** From this width the card is a dashboard: a ring beside the full breakdown. */
 const CONTEXT_WIDE_MIN = 640;
 const RING_RADIUS = 52;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
-function tokens(value: number): string {
-  if (value >= 1_000_000) return `${Number((value / 1_000_000).toFixed(2))}M`;
-  if (value >= 1_000) return `${Number((value / 1_000).toFixed(1))}k`;
-  return value.toLocaleString();
-}
-
-export function ContextCard({ context, status = "live", source, demo = false, onOpenDetails, onCompact, compactDisabled = false, compacting = false, thresholdControl, thresholdPercent, cacheControl, queueInstead = false }: {
+export function ContextCard({ context, server, status = "live", source, demo = false, onOpenDetails, onCompact, compactDisabled = false, compacting = false, thresholdControl, thresholdPercent, cacheControl, queueInstead = false }: {
   context: ContextUsage | null | undefined;
+  server?: ServerToolUsage | undefined;
   status?: ViewedSessionTelemetryState["status"];
   source?: ViewedSessionTelemetryState["source"];
   demo?: boolean;
@@ -74,17 +51,20 @@ export function ContextCard({ context, status = "live", source, demo = false, on
   const capacity = context.contextWindow;
   const percent = Number.isFinite(context.percent) ? context.percent : 0;
   const ratioOf = (value: number): number => (capacity > 0 ? value / capacity : 0);
-  const rows: { id: string; label: string; tokens: number; color: string; group?: ContextUsageGroup }[] = PARTS.map(part => ({ id: part.key, group: part.group, label: zh ? part.zh : part.en, tokens: context[part.key], color: CONTEXT_GROUP_TINT[part.group] }));
-  const segments = contextUsageSegments(context, zh);
-  rows.push({ id: "free", label: zh ? "剩余空间" : "Free space", tokens: Math.max(0, capacity - context.usedTokens), color: "var(--context-free)" });
-  const provenance = demo ? zh ? "演示" : "Demo"
-    : source === "persisted" ? zh ? "上次记录" : "Last observed"
-    : source === "archive-recomputed" ? zh ? "重新估算" : "Recomputed"
-    : context.anchored ? zh ? "已按实际用量校准" : "Calibrated to usage"
-    : zh ? "原生估算" : "Native estimate";
+  const { rows: parts, segments, freeTokens } = contextUsageBreakdown(context, zh);
+  const rows: ContextUsagePart[] = [
+    ...parts, { id: "free", label: zh ? "剩余空间" : "Free space", tokens: freeTokens, color: "var(--context-free)" },
+  ];
+  const provenance = [demo && (zh ? "演示" : "Demo"), contextSourceLabel(context, zh, source)].filter(Boolean).join(" · ");
+  const tools = serverToolLabel(server, zh);
+  const facts = <div className="context-card-facts">
+    {!wide && thresholdControl ? <span>{provenance}</span> : null}
+    {tools ? <span>{tools}</span> : null}
+    {context.toolSchemasInContext === false ? <span>{zh ? "工具定义不占上下文" : "Tool definitions excluded"}</span> : null}
+  </div>;
 
   const footer = <footer className="context-card-footer">
-      {thresholdControl ?? <span className="context-card-source">{provenance}</span>}
+      {thresholdControl ?? (!wide ? <span className="context-card-source">{provenance}</span> : null)}
       <div className="context-card-actions">
         {onCompact ? <button type="button" className="context-card-compact" onClick={onCompact} disabled={compactDisabled || compacting}
           aria-label={compacting ? zh ? "正在压缩上下文" : "Compacting context" : zh ? "压缩上下文" : "Compact context"}
@@ -143,6 +123,7 @@ export function ContextCard({ context, status = "live", source, demo = false, on
             </div>
           </div>
         </section>
+        {facts}
         {cacheControl}
         {footer}
       </div>
@@ -169,6 +150,7 @@ export function ContextCard({ context, status = "live", source, demo = false, on
         <span className="context-card-percent">{(ratioOf(row.tokens) * 100).toFixed(1)}%</span>
       </div>)}
     </div>
+    {facts}
     {cacheControl}
     {footer}
   </div>;
@@ -211,6 +193,7 @@ export function ContextDockCard({ chat, client, visible, viewedSessionId, liveSe
   const triggerPercent = compaction.state?.automatic && compaction.state.triggerTokens && context?.contextWindow
     ? compaction.state.triggerTokens / context.contextWindow * 100 : null;
   const card = <ContextCard context={context} status={view.status} source={view.source} demo={preview && marks} onOpenDetails={canInspect ? onOpenDetails : undefined}
+    server={preview ? chat ? undefined : PREVIEW_SERVER_TOOLS : view.telemetry?.lastCompletedTurn?.server}
     cacheControl={canInspect ? <PromptCachePanel client={client} sessionId={liveSessionId} visible={visible} /> : undefined}
     queueInstead={queueInstead} onCompact={onCompact} compactDisabled={compactDisabled} compacting={compacting} thresholdPercent={triggerPercent}
     thresholdControl={<SessionCompactionInput key={`${preview}:${sessionId}`} {...compaction} onSave={compaction.save} enabled={preview || compactionAvailable && !!sessionId} />} />;
@@ -225,7 +208,7 @@ function ContextDockChrome({ context, children }: { context: ContextUsage | null
     const zh = resolvedLanguage === "zh";
     const label = (percent === null ? zh ? "上下文用量不可用" : "Context usage unavailable" : zh ? `上下文已使用 ${Math.round(percent)}%` : `${Math.round(percent)}% context used`)
       + (preview && marks ? zh ? " · 演示" : " · Demo" : "");
-    const segments = context && context.contextWindow > 0 ? contextUsageSegments(context, zh).map(part => ({
+    const segments = context && context.contextWindow > 0 ? contextUsageBreakdown(context, zh).segments.map(part => ({
       id: part.id, percent: part.tokens / context.contextWindow * 100, color: part.color,
       label: `${part.label} ${tokens(part.tokens)} · ${(part.tokens / context.contextWindow * 100).toFixed(1)}%`,
     })) : undefined;

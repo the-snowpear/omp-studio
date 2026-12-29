@@ -10,6 +10,7 @@ export type HubContract = {
   readonly release: string;
   readonly spawn: string;
   readonly cancel: string;
+  readonly cancelWarning: string;
   readonly transcript: string;
   readonly previewWrite: string;
   readonly historicalWrite: string;
@@ -18,10 +19,11 @@ export type HubContract = {
 const CONTRACT_ZH: HubContract = {
   chat: "发送（暂未实现）",
   revive: "Revive（暂未实现）",
-  kill: "停止（暂未实现）",
+  kill: "此 Runtime 不支持终止代理",
   release: "释放（暂未实现）",
   spawn: "派生（暂未实现）",
-  cancel: "取消（暂未实现）",
+  cancel: "此 Runtime 不支持取消作业。",
+  cancelWarning: "取消扩展代理的作业可能永久终止该代理。",
   transcript: "无 transcript",
   previewWrite: "预览模式",
   historicalWrite: "历史会话只读",
@@ -30,10 +32,11 @@ const CONTRACT_ZH: HubContract = {
 const CONTRACT_EN: HubContract = {
   chat: "Send (not available)",
   revive: "Revive (not available)",
-  kill: "Stop (not available)",
+  kill: "This Runtime does not support killing agents",
   release: "Release (not available)",
   spawn: "Spawn (not available)",
-  cancel: "Cancel (not available)",
+  cancel: "This Runtime does not support job cancellation.",
+  cancelWarning: "Cancelling an extension agent’s job may permanently terminate that agent.",
   transcript: "No transcript",
   previewWrite: "Preview mode",
   historicalWrite: "Historical session is read-only",

@@ -58,6 +58,7 @@ it("keeps an exact inline excerpt through detection, persistence, copy and resen
   fireEvent.change(screen.getByLabelText("Pasted text"), { target: { value: caption + "edited" } });
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(ref.current!.getSnapshot().text).toContain("Edited excerpt · solve.m · L6–L7\nedited"));
+  expect(query).toHaveBeenLastCalledWith("secrets.detectPaste", { sessionId: "a", text: "Edited excerpt · solve.m · L6–L7\nedited" });
   expect(upload).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });

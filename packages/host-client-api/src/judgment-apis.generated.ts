@@ -7,5 +7,7 @@ export const JUDGMENT_APIS: ReadonlySet<string> = new Set([
   "workers-ai-systemone",
   "liquid-systemone",
   "nace-systemone",
+  "ollama-systemone",
+  "subq-systemone",
   "stencil-systemone"
 ]);

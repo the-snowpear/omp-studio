@@ -60,6 +60,11 @@ export class HostControl {
   }
 }
 
+/** Session imports use the chunked query transport but still write on the execution host. */
+export function isComposerWrite(name: string): boolean {
+  return name === "composer.attachment.import" || name === "composer.image.stage";
+}
+
 /** These commands only select the view's context; they cannot change project content. */
 export function isViewCommand(name: string, input?: unknown): boolean {
   if (name === "session.resume")

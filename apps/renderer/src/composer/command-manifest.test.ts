@@ -42,6 +42,23 @@ function manifest(commands: OperatorCommandManifestEntry[]): OperatorCommandMani
 }
 
 describe("mergeSlashCatalogWithManifest", () => {
+  it("keeps retired Wrapped out of preview and legacy Runtime menus without hiding stats or project commands", () => {
+    const legacy = manifest([
+      entry({ id: "builtin.wrapped", name: "wrapped", presentation: "terminal" }),
+      entry({ id: "builtin.stats", name: "stats" }),
+    ]);
+    for (const zh of [true, false]) {
+      for (const catalog of [visibleSlashCatalog(zh), mergeSlashCatalogWithManifest(legacy, zh), composerSlashCatalog(legacy, zh)]) {
+        expect(catalog.some(command => command.name === "wrapped")).toBe(false);
+        expect(planComposerSend(snapshotFromText("/wrapped 2025"), catalog, zh).kind).toBe("blocked");
+        expect(composerSlashExecute(snapshotFromText("/stats"), catalog, zh)?.command.name).toBe("stats");
+      }
+    }
+    const custom = entry({ id: "file-command.wrapped", name: "wrapped", source: "file-command" });
+    const catalog = composerSlashCatalog(manifest([custom]), false);
+    expect(composerSlashExecute(snapshotFromText("/wrapped"), catalog, false)?.command.invokeId).toBe(custom.id);
+  });
+
   it.each([
     ["/fast ultra", { kind: "invoke", commandId: "builtin.fast", arguments: "ultra" }],
     ["/prewalk off", { kind: "typed", name: "session.prewalk.disarm" }],

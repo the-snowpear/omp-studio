@@ -129,6 +129,7 @@ type ContractType_STUDIO_RUNTIME_SETTING_KEYS = readonly [
 	"input.confirmInterrupt",
 	"input.continueShortcuts",
 	"paste.largeMenuThreshold",
+	"paste.autoFileThreshold",
 ];
 
 type ContractType_STUDIO_RUNTIME_UNEXPECTED_STOP_MODES = readonly ["none", "mechanical", "smart"];

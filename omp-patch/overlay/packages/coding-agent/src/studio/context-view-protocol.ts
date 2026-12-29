@@ -63,6 +63,11 @@ export interface ContextModelSummary {
 	name?: string;
 }
 export interface ContextViewIndex {
+	anchored?: boolean;
+	contextTokensSource?: "server" | "estimate";
+	serverContextTokens?: number;
+	toolSchemasInContext?: boolean;
+	server?: { webSearch?: number; webFetch?: number };
 	sessionId: string;
 	snapshotId: string;
 	capturedAt: string;

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CommandResult, StudioClient } from "@omp-studio/client-contract";
 import type { LocalHandoffBrief } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { R195Dialog } from "../client/R195Dialog";
 import { DemoMark, UpgradeNotice, useRuntime195 } from "../client/Runtime195Context";
+import { PREVIEW_HANDOFF_PATH } from "../preview/runtime195Preview";
 
 
 const PREVIEW_BRIEF = {
@@ -29,12 +31,18 @@ export function LocalHandoffDialog({ client, sessionId, instructions = "", previ
   const { t, resolvedLanguage } = useI18n();
   const runtime = useRuntime195();
   const supported = preview || runtime.has("session.handoff.local");
+  const canSave = preview || runtime.has("session.handoff.local.save");
   const [brief, setBrief] = useState<string | null>(null);
-  const [phase, setPhase] = useState<"preparing" | "ready" | "committing">("preparing");
+  const [savedPath, setSavedPath] = useState("");
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [phase, setPhase] = useState<"preparing" | "ready" | "saving" | "committing">("preparing");
   const [error, setError] = useState("");
+  const draftRevision = useRef(0);
 
   useEffect(() => {
+    draftRevision.current++;
     if (!supported) return;
+    setPhase("preparing"); setBrief(null); setError(""); setSavedPath("");
     let live = true;
     if (preview) {
       const timer = window.setTimeout(() => { if (live) { setBrief(PREVIEW_BRIEF[resolvedLanguage === "zh" ? "zh" : "en"]); setPhase("ready"); } }, 600);
@@ -49,6 +57,23 @@ export function LocalHandoffDialog({ client, sessionId, instructions = "", previ
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, sessionId, instructions, preview, supported]);
 
+  const save = async () => {
+    if (!canSave || phase !== "ready" || brief === null) return;
+    if (preview) { setSavedPath(PREVIEW_HANDOFF_PATH); return; }
+    if (!sessionId) return;
+    const revision = draftRevision.current;
+    setPhase("saving"); setError(""); setSavedPath("");
+    try {
+      const handle = await client.command("session.handoff.local.save", { sessionId });
+      const { result } = await waitReceipt<CommandResult<"session.handoff.local.save">>(client, handle.requestId, 60_000);
+      if (revision === draftRevision.current) setSavedPath(result.savedPath);
+    } catch (cause) {
+      if (revision === draftRevision.current) setError(hostErrorMessage(cause, t("r195.handoff.saveFailed")));
+    } finally {
+      if (revision === draftRevision.current) setPhase("ready");
+    }
+  };
+
   const commit = async () => {
     if (!brief?.trim() || phase !== "ready") return;
     if (preview) { onHandedOff("preview-handoff"); onClose(); return; }
@@ -62,16 +87,22 @@ export function LocalHandoffDialog({ client, sessionId, instructions = "", previ
     } catch (cause) { setError(hostErrorMessage(cause, t("r195.handoff.commitFailed"))); setPhase("ready"); }
   };
 
-  const busy = phase === "committing";
+  const busy = phase === "committing" || phase === "saving";
+  const zh = resolvedLanguage === "zh";
+  const copySavedPath = () => {
+    if (!savedPath) return;
+    void navigator.clipboard?.writeText(savedPath).then(() => setCopiedPath(true), () => undefined);
+  };
   return <R195Dialog kicker="/handoff --local" title={t("r195.handoff.title")} onClose={onClose} busy={busy}
     footer={supported ? <>
       <DemoMark marks={preview && marks} />
       <span className="r195-foot-note">{t("r195.handoff.note")}</span>
-      <button type="button" className="btn outline" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-      <button type="button" className="btn" disabled={busy || phase === "preparing" || !brief?.trim()} onClick={() => void commit()}>{busy ? t("r195.handoff.committing") : t("r195.handoff.submit")}</button>
+      <button type="button" className="btn outline" disabled={busy} onClick={onClose}>{t(savedPath ? "common.close" : "common.cancel")}</button>
+      {canSave ? <button type="button" className="btn outline" disabled={phase !== "ready" || brief === null} data-tip={t("r195.handoff.saveHint")} onClick={() => { setCopiedPath(false); void save(); }}><Icon name="save" extra="sm" />{t(phase === "saving" ? "r195.handoff.saving" : "r195.handoff.save")}</button> : null}
+      <button type="button" className="btn primary" disabled={phase !== "ready" || !brief?.trim()} onClick={() => void commit()}>{t(phase === "committing" ? "r195.handoff.committing" : "r195.handoff.submit")}</button>
     </> : undefined}>
     {!supported ? <UpgradeNotice /> : <>
-      <p className="muted small">{t("r195.handoff.hint")}</p>
+      <p className="muted small">{t("r195.handoff.hint")} {canSave ? t("r195.handoff.saveHint") : null}</p>
       {phase === "preparing" ? <div className="r195-handoff-skeleton" role="status" aria-label={t("r195.handoff.preparing")}>
         <span /><span /><span /><span />
         <p className="muted small">{t("r195.handoff.preparing")}</p>
@@ -81,6 +112,25 @@ export function LocalHandoffDialog({ client, sessionId, instructions = "", previ
           onChange={event => setBrief(event.target.value)}
           onKeyDown={event => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void commit(); } }} />
       </label>}
+      {savedPath ? (
+        <div className="r195-handoff-saved" role="status">
+          <div className="r195-handoff-saved-head">
+            <Icon name="check" extra="sm" />
+            <span>{t("r195.handoff.saved")}</span>
+            <button
+              type="button"
+              className="icon-btn small"
+              data-tip={copiedPath ? (zh ? "已复制路径" : "Path copied") : (zh ? "复制路径" : "Copy path")}
+              aria-label={copiedPath ? (zh ? "已复制路径" : "Path copied") : (zh ? "复制路径" : "Copy path")}
+              onMouseLeave={() => setCopiedPath(false)}
+              onClick={copySavedPath}
+            >
+              <Icon name={copiedPath ? "check" : "copy"} extra="xs" />
+            </button>
+          </div>
+          <code className="r195-move-cwd">{savedPath}</code>
+        </div>
+      ) : null}
       {error ? <p className="r195-error" role="alert">{error}</p> : null}
     </>}
   </R195Dialog>;

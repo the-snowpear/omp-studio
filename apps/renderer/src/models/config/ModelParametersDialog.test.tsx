@@ -65,6 +65,8 @@ it.each([
   fireEvent.change(screen.getByLabelText("压缩帧大小"), { target: { value: "128" } });
   fireEvent.change(screen.getByLabelText("上下文提升目标"), { target: { value: " gateway/large " } });
   fireEvent.change(screen.getByRole("textbox", { name: "压缩模型" }), { target: { value: " gateway/compact " } });
+  selectOption(screen.getByRole("combobox", { name: "加密推理轨迹（SubQ）" }), "关");
+  selectOption(screen.getByRole("combobox", { name: "旁路请求缓存" }), "仅在轮次结束时");
   selectOption(screen.getByRole("combobox", { name: "要求包含思考内容" }), "关");
   selectOption(screen.getByRole("combobox", { name: "扩展缓存 TTL Beta" }), "开");
   selectOption(screen.getByRole("combobox", { name: "有状态 Responses（Responses API）" }), "关");
@@ -92,6 +94,8 @@ it.each([
   expect(body.value).toBe('{"quality":"high"}');
   expect(screen.getByRole("textbox", { name: "Remote Compaction Model" })).toBe(remote);
   expect(remote.value).toBe(" gateway/remote ");
+  expect(screen.getByRole("combobox", { name: "Side-turn cache" }).textContent).toContain("At turn end only");
+  expect(screen.getByRole("combobox", { name: "Encrypted reasoning trace (SubQ)" }).textContent).toContain("Off");
   expect(screen.getByRole("combobox", { name: "Requires thinking presence" }).textContent).toContain("Off");
   expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Premium Multiplier" }).value).toBe("0");
   expect(advanced.open).toBe(true);
@@ -107,6 +111,7 @@ it.each([
   const values = kind === "override" ? saved.modelOverrides.example : saved.models[0];
   expect(values).toMatchObject({
     extraBody: { quality: "high" }, bedrockMessagesApi: false, requiresThinkingPresence: false, extendedCacheTtlBeta: true, statefulResponses: false, uncachedInstructions: false, preferWebsockets: true,
+    sideTurnCache: "turn-end", encryptedReasoningTrace: false,
     premiumMultiplier: 0, imageCountBudget: 8, headers: { "X-Model": "value" }, snapcompactShape: { variant: "compact", frameSize: 128 },
     contextPromotionTarget: "gateway/large", compactionModel: "gateway/compact",
     remoteCompaction: { enabled: kind !== "override", endpoint: "https://example.test/compact", model: "gateway/remote" },
@@ -116,6 +121,19 @@ it.each([
   else expect(values).toMatchObject({ id: "example", selector: "gateway/example", baseUrl: "https://example.test/v1", omitMaxOutputTokens: true });
   if (preview) expect(query).not.toHaveBeenCalled();
   else expect(query).toHaveBeenCalledWith("models.adaptation.resolve", expect.objectContaining({ modelId: "example" }));
+});
+
+it("keeps a family rule sparse and never probes the wildcard as a concrete model", async () => {
+  const query = vi.fn(), save = vi.fn();
+  const initial: ModelEditState = { kind: "override", modelId: "codex/gpt-6*", draft: blankOverrideForm() };
+  render(<I18nProvider forcedLanguage="en"><Dialog initial={initial} preview={false} client={{ query } as unknown as StudioClient} save={save} /></I18nProvider>);
+  fireEvent.click(document.querySelector(".mc-model-adv summary")!);
+  selectOption(screen.getByRole("combobox", { name: "Side-turn cache" }), "Never reuse");
+  fireEvent.click(screen.getByRole("button", { name: "Save Override" }));
+  expect(save).toHaveBeenCalledOnce();
+  const draft = save.mock.calls[0]![0] as Draft;
+  expect(providerUpsertFromDraft(draft).modelOverrides?.["codex/gpt-6*"]).toMatchObject({ sideTurnCache: "never" });
+  expect(query).not.toHaveBeenCalled();
 });
 
 it("clears inherited flags while preserving explicit false overrides and custom boolean defaults", () => {

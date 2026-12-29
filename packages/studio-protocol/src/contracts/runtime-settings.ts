@@ -40,6 +40,7 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
   "input.confirmInterrupt",
   "input.continueShortcuts",
   "paste.largeMenuThreshold",
+  "paste.autoFileThreshold",
 ] as const;
 
 export type StudioRuntimeSettingKey = (typeof STUDIO_RUNTIME_SETTING_KEYS)[number];

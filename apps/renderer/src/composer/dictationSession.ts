@@ -5,6 +5,7 @@ import type { ComposerDictationHandle } from "./dictationTypes";
 import { acceptDictationConsent, dictationCommand, needsDictationConsent } from "./dictationClient";
 import { openPcmCapture, type PcmCapture, type PcmCaptureOptions } from "../media/liveCapture";
 import { ensureMicrophoneAccess, microphoneFailureMessage } from "../media/microphoneAccess";
+import { AudioLevels } from "../media/audioLevels";
 import { hostErrorMessage } from "../hostError";
 
 export type DictationViewPhase = "off" | "inspecting" | "review" | "preparing" | "opening" | "recording" | "transcribing" | "retained" | "complete" | "error";
@@ -16,7 +17,6 @@ export interface DictationView {
   inserted?: boolean;
   pendingRetry?: boolean;
   message: string;
-  level: number;
   startedAt?: number;
 }
 export interface DictationSessionOptions {
@@ -56,7 +56,7 @@ interface Dependencies {
   openCapture(options: PcmCaptureOptions): Promise<PcmCapture>;
   permission(zh: boolean): Promise<void> | undefined;
 }
-const EMPTY: DictationView = { phase: "off", message: "", level: 0 };
+const EMPTY: DictationView = { phase: "off", message: "" };
 
 export function dictationDesktopApi(api = globalThis.ompStudioChrome): DictationAudioApi | undefined {
   if (!api?.attachDictationAudio || !api.controlDictationAudio || !api.appendDictationAudio || !api.drainDictationAudio || !api.getDictationRecovery || !api.replayDictationAudio || !api.retainDictationAudio || !api.releaseDictationAudio || !api.onDictationAudio) return undefined;
@@ -88,11 +88,15 @@ export class DictationSession {
   subscribe = (listener: () => void): (() => void) => { this.#listeners.add(listener); return () => this.#listeners.delete(listener); };
   get active(): boolean { return this.#run !== undefined && !this.#run.stopped; }
   #text(cn: string, en: string): string { return this.options.zh ? cn : en; }
+  readonly levels = new AudioLevels();
   #publish(patch: Partial<DictationView>): void {
-    this.#view = { ...this.#view, ...patch };
+    this.#replace({ ...this.#view, ...patch });
+  }
+  #replace(view: DictationView): void {
+    this.#view = view;
+    if (view.phase !== "recording") this.levels.set(0);
     for (const listener of this.#listeners) listener();
   }
-  #replace(view: DictationView): void { this.#view = view; for (const listener of this.#listeners) listener(); }
 
   connect(): void {
     this.#connected = true;
@@ -138,7 +142,7 @@ export class DictationSession {
       if (result.recovery?.retained) this.#publish({ phase: "retained", recovery: result.recovery, capture: result.recovery.state });
       else if (!result.recovery && this.#view.recovery) {
         const { recovery: _, capture: __, ...rest } = this.#view;
-        this.#replace({ ...rest, phase: "off", message: "", level: 0 });
+        this.#replace({ ...rest, phase: "off", message: "" });
       }
     } catch (cause) { if (this.#connected) this.#publish({ message: hostErrorMessage(cause, "Audio recovery unavailable") }); }
   }
@@ -191,7 +195,7 @@ export class DictationSession {
       this.#publish({ phase: "error", message: this.#text("请先将光标放在可编辑的输入框中。", "Place the cursor in an editable composer first.") });
       return;
     }
-    this.#publish({ phase: "inspecting", message: "", level: 0, capture: { phase: "prepared", committedText: "", partialText: "", submit: false } });
+    this.#publish({ phase: "inspecting", message: "", capture: { phase: "prepared", committedText: "", partialText: "", submit: false } });
     try {
       const sessionId = await this.#target(run);
       const client = run.client;
@@ -249,7 +253,7 @@ export class DictationSession {
         ...(this.options.deviceId ? { deviceId: this.options.deviceId } : {}),
         beforeCapture: async () => { checked(await api.controlDictationAudio({ audioId: channel.audioId, input: { kind: "recording" } })); this.#assertCurrent(run); },
         onFrame: async (bytes, sequence) => { checked(await api.appendDictationAudio({ audioId: channel.audioId, sequence, bytes })); },
-        onLevel: level => { if (this.#current(run) && !run.finishing) this.#publish({ level }); },
+        onLevel: level => { if (this.#current(run) && !run.finishing && this.#view.phase === "recording") this.levels.set(level); },
         onFault: message => { if (this.#current(run)) void this.#fail(run, new Error(message)); },
       });
       if (!this.#current(run)) { input.stop(); return; }
@@ -266,7 +270,7 @@ export class DictationSession {
     if (!run.input) { await this.cancel(); return; }
     run.finishing = true;
     run.commit = true;
-    this.#publish({ phase: "transcribing", level: 0, message: "" });
+    this.#publish({ phase: "transcribing", message: "" });
     const api = this.#deps.api();
     try {
       if (!api || !run.audioId) throw new Error("Audio connection ended");
@@ -309,7 +313,7 @@ export class DictationSession {
       if (event.recovery.audioId === this.#appliedAudioId) return;
       const run = this.#run;
       if (run?.audioId === event.recovery.audioId && !run.stopped) void this.interrupt();
-      if (!this.active) this.#publish({ phase: "retained", recovery: event.recovery, capture: event.recovery.state, level: 0 });
+      if (!this.active) this.#publish({ phase: "retained", recovery: event.recovery, capture: event.recovery.state });
       return;
     }
     if (event.kind === "limit") {
@@ -341,7 +345,7 @@ export class DictationSession {
     run.input?.stop();
     this.#run = undefined;
     const { recovery: _, ...view } = this.#view;
-    this.#replace({ ...view, phase: "complete", level: 0, message: text ? this.#text("已填入草稿", "Added to your draft") : this.#text("未检测到语音，请检查输入设备后重试。", "No speech detected. Check your microphone and try again.") });
+    this.#replace({ ...view, phase: "complete", message: text ? this.#text("已填入草稿", "Added to your draft") : this.#text("未检测到语音，请检查输入设备后重试。", "No speech detected. Check your microphone and try again.") });
     try {
       if (run.audioId) checked(await this.#deps.api()!.releaseDictationAudio({ audioId: run.audioId }));
     } catch {
@@ -382,13 +386,13 @@ export class DictationSession {
         await tail;
         await api.drainDictationAudio({ audioId: run.audioId });
         const latest = checked(await api.getDictationRecovery()).recovery ?? result.recovery;
-        if (latest && (latest.bytes || latest.state.committedText || latest.state.partialText)) this.#publish({ phase: "retained", recovery: latest, capture: latest.state, level: 0 });
-        else { checked(await api.releaseDictationAudio({ audioId: run.audioId })); this.#publish({ phase: "off", level: 0 }); }
-      } else { await tail; await this.#abandonPrepared(run); this.#publish({ phase: "off", level: 0 }); }
+        if (latest && (latest.bytes || latest.state.committedText || latest.state.partialText)) this.#publish({ phase: "retained", recovery: latest, capture: latest.state });
+        else { checked(await api.releaseDictationAudio({ audioId: run.audioId })); this.#publish({ phase: "off" }); }
+      } else { await tail; await this.#abandonPrepared(run); this.#publish({ phase: "off" }); }
     } catch (cause) {
       await tail;
       await this.#abandonPrepared(run);
-      this.#publish({ phase: "error", level: 0, message: hostErrorMessage(cause, "Could not retain recording") });
+      this.#publish({ phase: "error", message: hostErrorMessage(cause, "Could not retain recording") });
     } finally { run.abort.abort(); }
   }
   async cancel(): Promise<void> {
@@ -409,7 +413,7 @@ export class DictationSession {
         }
         const configuration = this.#view.configuration;
         this.#replace({ ...EMPTY, ...(configuration ? { configuration } : {}) });
-      } catch (cause) { this.#publish({ phase: "error", level: 0, message: hostErrorMessage(cause, "Could not discard recording") }); }
+      } catch (cause) { this.#publish({ phase: "error", message: hostErrorMessage(cause, "Could not discard recording") }); }
     })().finally(() => { if (this.#cleanup === cleanup) this.#cleanup = undefined; });
     this.#cleanup = cleanup;
     return cleanup;

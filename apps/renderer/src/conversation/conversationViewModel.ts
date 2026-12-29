@@ -18,7 +18,7 @@ import type { UserMessageThumb, UserThumbMap } from "./userMessageThumbs";
 /** Latest MCP progress notification of a running call. */
 export type ToolProgress = { readonly progress: number; readonly total?: number; readonly message?: string };
 export type ToolStatus = "queued" | "running" | "succeeded" | "failed" | "aborted" | "missing";
-export type LiveBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; readonly text: string; readonly truncated?: boolean };
+export type LiveBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; readonly text: string; readonly titles?: true; readonly truncated?: boolean };
 export type LiveMessage = { readonly messageId: string; readonly turnId: string; readonly role: ConversationMessageItem["role"]; readonly createdAt: string; readonly blocks: readonly LiveBlock[]; readonly aborted: boolean };
 type LiveOutput = {
   readonly argumentSanitization?: import("@omp-studio/studio-protocol").FieldSanitizationNote | undefined;
@@ -75,7 +75,7 @@ function bodyState(item: ConversationMessageItem): ContentState {
 export type ToolView = LiveOutput & ContentState & { readonly itemId?: string; readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly truncated?: boolean; readonly progress?: ToolProgress };
 export type AssistantSegment = ContentState & (
   | { readonly type: "text"; readonly key: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences; readonly truncated?: boolean; readonly streaming?: boolean }
-  | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
+  | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly titles?: true; readonly truncated?: boolean }
   | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] });
 export type TimelineRow = ContentState & (
   | { readonly type: "user"; readonly turnStartedAt?: number | null; readonly blocks?: readonly ConversationContentBlock[]; readonly historical?: boolean; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly clientSubmissionId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[]; readonly restoringThumbs?: true }
@@ -397,7 +397,7 @@ function assistantSegments(cache: ToolViewCache, itemId: string, content: readon
       const atomReferences = block.atomReferences ?? itemAtomReferences;
       flush(); segments.push({ type: "text", key: `text-${index}`, text: block.text, ...recover, ...(atomReferences === undefined ? {} : { atomReferences }), ...(block.truncated ? { truncated: true } : {}), ...(streaming ? { streaming: true } : {}) });
     } else if (block.type === "thinking") {
-      flush(); segments.push({ type: "thinking", key: `thinking-${index}`, text: block.text, ...recover, ...(block.truncated ? { truncated: true } : {}) });
+      flush(); segments.push({ type: "thinking", key: `thinking-${index}`, text: block.text, ...recover, ...(block.titles && { titles: true }), ...(block.truncated ? { truncated: true } : {}) });
     } else if (block.type === "toolCall") {
       const tool = byId.get(block.toolCallId); if (tool && !seen.has(tool.toolCallId)) appendTool(tool);
     }
@@ -455,7 +455,7 @@ export function buildTransientTimeline(state: ConversationState, persistedIds: R
       rows.push(cachedRow(cache, messageId, [message], () => ({ type: "extension", itemId: messageId, createdAt: message.createdAt, text: message.blocks.filter(block => block.blockType === "text").map(block => block.text).join("\n") })));
       continue;
     }
-    const tools = liveByMessage.get(messageId) ?? []; const content: ConversationContentBlock[] = message.blocks.map((block) => ({ type: block.blockType, text: block.text, ...(block.truncated ? { truncated: true } : {}) }));
+    const tools = liveByMessage.get(messageId) ?? []; const content: ConversationContentBlock[] = message.blocks.map((block) => ({ type: block.blockType, text: block.text, ...(block.titles && { titles: true as const }), ...(block.truncated ? { truncated: true } : {}) }));
     rows.push(cachedRow(cache, messageId, [message, ...tools], toolCache => message.role === "user" ? { type: "user", blocks: content, itemId: message.messageId, createdAt: message.createdAt, text: message.blocks.filter((block) => block.blockType === "text").map((block) => block.text).join("\n"), turnId: message.turnId } : { type: "assistant", itemId: message.messageId, createdAt: message.createdAt, segments: assistantSegments(toolCache, messageId, content, tools, !message.aborted, !message.aborted), status: message.aborted ? "aborted" : "streaming", presentation: "process", turnId: message.turnId, ...(!message.aborted ? { turnOpen: true } : {}) }, state));
   }
   for (const pending of state.pendingUsers) rows.push(cachedRow(cache, `pending:${pending.requestId}`, [pending], () => ({ type: "user", itemId: `pending:${pending.requestId}`, createdAt: "", text: pending.text, pending: pending.status, requestId: pending.requestId, ...(pending.error === undefined ? {} : { error: pending.error }), ...(pending.doc === undefined ? {} : { doc: pending.doc }) })));

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { USER_INTERRUPT_LABEL } from "../src/session/messages";
 import { StudioComposerAttachments } from "../src/studio/services/composer-attachment-service";
 import type { AgentRef, AgentStatus, RegistryEvent } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -276,7 +277,9 @@ function makeHub(
 		messages?: StudioMessage[];
 		failEnsureLive?: boolean;
 		telemetry?: StudioAgentTelemetryPort;
-		taskProgressFor?: (agentId: string) => { taskSteps?: TaskStepState } | undefined;
+		taskProgressFor?: (
+			agentId: string,
+		) => { taskSteps?: TaskStepState; queued?: boolean; taskSummary?: string } | undefined;
 	} = {},
 ) {
 	const registry = makeRegistry();
@@ -596,6 +599,46 @@ describe("WP-050/051/053 StudioAgentHubService", () => {
 		).rejects.toMatchObject({ code: "AGENT_GENERATION_CONFLICT", snapshot: { generation: 2 } });
 	});
 
+	test("keeps the queued task summary and native todo phases independent from latest activity", () => {
+		const { service, registry } = makeHub({
+			taskProgressFor: () => ({ queued: true, taskSummary: "Complete assignment thoroughly: inspect\nbranches" }),
+		});
+		const session = {
+			...makeLiveAgent(),
+			getTodoPhases: () => [
+				{ name: "Review", tasks: [{ content: "Inspect diff", status: "in_progress", notes: ["not projected"] }] },
+			],
+		};
+		registry.register(
+			makeRef("Worker", { parentId: "Main", activity: "Read file", session: session as unknown as AgentSession }),
+		);
+		const worker = service.get("Worker");
+		expect(worker).toMatchObject({ assignment: "Read file", taskSummary: "inspect branches", queued: true });
+		expect(worker.todoPlan).toEqual({
+			phases: [{ name: "Review", tasks: [{ content: "Inspect diff", status: "in_progress" }] }],
+			truncated: false,
+		});
+		service.dispose();
+	});
+
+	test("stop fences the current turn and leaves the registration available for steering", async () => {
+		const { service, registry, lifecycle } = makeHub();
+		const live = makeLiveAgent(true);
+		registry.register(makeRef("Worker", { parentId: "Main", session: live as unknown as AgentSession }));
+		const target = { agentId: "Worker", expectedGeneration: 1, callerAgentId: "Main" };
+		await expect(service.stop({ ...target, expectedGeneration: 2 })).rejects.toMatchObject({
+			code: "AGENT_GENERATION_CONFLICT",
+		});
+		await service.stop(target);
+		expect(live.calls).toEqual([`abort:${USER_INTERRUPT_LABEL}`]);
+		expect(lifecycle.calls()).toEqual([]);
+		expect(service.get("Worker")).toMatchObject({ generation: 1, hasLiveSession: true });
+		registry.setStatus("Worker", "idle");
+		await expect(service.stop(target)).rejects.toMatchObject({ code: "READ_ONLY_TARGET" });
+		expect(live.calls).toHaveLength(1);
+		service.dispose();
+	});
+
 	test("kill aborts the live session, tombstones at the killed generation, and never re-matches", async () => {
 		const { service, registry, lifecycle } = makeHub({ gate: acceptingGate });
 		const live = makeLiveAgent(true);
@@ -610,7 +653,7 @@ describe("WP-050/051/053 StudioAgentHubService", () => {
 		const killed = await service.kill({ agentId: "Worker", expectedGeneration: 1, callerAgentId: "Main" });
 		expect(killed).toMatchObject({ killed: true });
 		expect(killed.snapshot).toMatchObject({ status: "aborted", generation: 1, hasLiveSession: false });
-		expect(live.calls).toEqual(["abort:killed from Studio agent hub"]);
+		expect(live.calls).toEqual([`abort:${USER_INTERRUPT_LABEL}`]);
 		expect(lifecycle.calls()).toEqual(["release:Worker:tombstone"]);
 		// Terminal snapshot semantics: messaging and duplicate kills fail closed.
 		await expect(

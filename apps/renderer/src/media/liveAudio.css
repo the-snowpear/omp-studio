@@ -98,6 +98,7 @@
 }
 
 .la-callout { margin: 0; }
+.la-status:empty { display: none; }
 .la-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-8); }
 .btn.la-go {
   height: 34px; padding: 0 var(--sp-16); border-radius: var(--r-8); font-size: var(--fs-13);
@@ -191,7 +192,7 @@
 .live-connection-head > strong { font-size: var(--fs-13); font-weight: var(--fw-semibold); color: var(--text); }
 .live-connection-saved { display: inline-flex; align-items: center; gap: var(--sp-4); margin-inline-start: auto; color: var(--green); font-size: var(--fs-11); animation: var(--motion-pop); }
 .live-connection > label { display: grid; gap: var(--sp-6); font-size: var(--fs-11); font-weight: var(--fw-medium); color: var(--text-2); }
-.live-connection .media-parameter-grid small { color: var(--text-3); font-size: var(--fs-11); font-weight: var(--fw-regular); line-height: 1.5; }
+.live-audio-pane .media-parameter-grid small { color: var(--text-3); font-size: var(--fs-11); font-weight: var(--fw-regular); line-height: 1.5; }
 .live-connection .input { width: 100%; background: var(--mw-well); }
 .live-connection-label { display: inline-flex; align-items: center; gap: var(--sp-6); }
 .live-connection-foot { display: flex; justify-content: flex-end; padding-top: var(--sp-12); border-top: 1px solid var(--border); }
