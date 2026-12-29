@@ -244,7 +244,7 @@ export class ConversationWorkspaceStore {
       setTimeout(() => {
         if (--mounts.users > 0) return;
         this.clientMounts.delete(client);
-        void client.close();
+        void client.close().catch(() => {});
         if (!this.mountedViews().some(view => view.document.id === documentId)) onDocumentReleased();
       }, 0);
     };

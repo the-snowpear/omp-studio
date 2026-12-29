@@ -11,7 +11,7 @@ import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSe
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PREVIEW_PROJECTS } from "../preview/fixtures";
-import { TerminalSessionsProvider } from "../terminalSessions";
+import { TerminalSessionsProvider, useTerminalStore, type TerminalSessions } from "../terminalSessions";
 import { ExecutionTargets } from "../workspaces/ExecutionTargets";
 import { useConversationView } from "./Context";
 import { ConversationWorkspace } from "./Workspace";
@@ -231,9 +231,11 @@ describe("conversation windows", () => {
   ] as const)("keeps the tool owner's client readable on return to the main view ($panel, minimized=$minimized)", async ({ panel, minimized }) => {
     const target = client({ reportContextSession: true });
     let store!: ConversationWorkspaceStore;
+    let terminals!: TerminalSessions;
     function CaptureWorkspace() {
       const view = useConversationView()!;
-      useLayoutEffect(() => { store = view.store; }, [view.store]);
+      const terminalStore = useTerminalStore();
+      useLayoutEffect(() => { store = view.store; terminals = terminalStore; }, [view.store, terminalStore]);
       return null;
     }
     render(<TerminalSessionsProvider><ExecutionTargets client={target}>{() =>
@@ -246,6 +248,7 @@ describe("conversation windows", () => {
     act(() => { store.openFromDirectory(a); });
     const main = store.getSnapshot().activeViewId!;
     const id = store.documentFor(main)!.id;
+    const disposeConversation = vi.spyOn(terminals, "disposeConversation");
     const dock = store.hosts.existing(id)!.tools!.store;
     act(() => {
       if (panel === "files") dock.floatPanels([panel]);
@@ -269,10 +272,12 @@ describe("conversation windows", () => {
     expect(store.clientForConversation(a)).toBe(toolClient);
     await expect(toolClient.query("session.transcript.readPage", { sessionId: a.sessionId })).resolves.toMatchObject({ sessionId: a.sessionId });
     expect(close).not.toHaveBeenCalled();
+    expect(disposeConversation).not.toHaveBeenCalledWith(id);
 
     act(() => { dock.dispatch(panel === "files" ? { type: "hide", panels: [panel] } : { type: "file-close", panels: [panel] }); });
     act(() => { store.openFromDirectory(b); });
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(disposeConversation.mock.calls.filter(([conversationId]) => conversationId === id)).toHaveLength(1);
     expect(store.clientForConversation(a)).toBeUndefined();
   });
 
